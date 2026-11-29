@@ -97,42 +97,48 @@ func ExtractAudioFromMU1MU2(ctx workflow.Context, input ExtractAudioFromMU1MU2In
 	filesToImport := map[string]paths.Path{}
 	var tasks []wfutils.Waiter
 
-	// Align audio from MU1 and MU2
+	if sampleOffset == 0 {
+		return errors.New("no offset - this is extremely unlikely to happen, please check the input files - STOPPING WORKFLOW")
+	}
+
+	// Align audio from MU1 and MU2.
+	//
+	// Channels with no language mapping are skipped before any work is scheduled:
+	// they would all land under an empty language key and get imported as one
+	// nameless audio item related to the video.
 
 	keys, err := wfutils.GetMapKeysSafely(ctx, mu2Files.AudioFiles)
 	if err != nil {
 		return err
 	}
 
-	if sampleOffset < 0 {
-		for _, key := range keys {
-			file := mu2Files.AudioFiles[key]
-			outputFile := destinationPath.Append(file.Base())
-			f := wfutils.Execute(ctx, activities.Audio.TrimFile, activities.TrimInput{
+	for _, key := range keys {
+		file := mu2Files.AudioFiles[key]
+		lang, ok := languages.LanguagesByMU2[key]
+		if !ok {
+			logger.Info("Skipping unmapped MU2 audio channel", "channel", key, "file", file)
+			continue
+		}
+
+		outputFile := destinationPath.Append(file.Base())
+		var f wfutils.Waiter
+		if sampleOffset < 0 {
+			f = wfutils.Execute(ctx, activities.Audio.TrimFile, activities.TrimInput{
 				Input:  file,
 				Output: outputFile,
 				Start:  float64(-sampleOffset) / float64(48000),
 			})
-
-			tasks = append(tasks, f)
-			filesToImport[languages.LanguagesByMU2[key].ISO6391] = outputFile
-		}
-	} else if sampleOffset > 0 {
-		for _, key := range keys {
-			file := mu2Files.AudioFiles[key]
-			outputFile := destinationPath.Append(file.Base())
-			f := wfutils.Execute(ctx, activities.Audio.PrependSilence, activities.PrependSilenceInput{
+		} else {
+			f = wfutils.Execute(ctx, activities.Audio.PrependSilence, activities.PrependSilenceInput{
 				FilePath:   file,
 				Output:     outputFile,
 				SampleRate: 48000,
 				Samples:    sampleOffset,
 			})
-
-			tasks = append(tasks, f)
-			filesToImport[languages.LanguagesByMU2[key].ISO6391] = outputFile
 		}
-	} else {
-		return errors.New("no offset - this is extremely unlikely to happen, please check the input files - STOPPING WORKFLOW")
+
+		tasks = append(tasks, f)
+		filesToImport[lang.ISO6391] = outputFile
 	}
 
 	audioKeys, err := wfutils.GetMapKeysSafely(ctx, mu1Files.AudioFiles)
@@ -143,13 +149,19 @@ func ExtractAudioFromMU1MU2(ctx workflow.Context, input ExtractAudioFromMU1MU2In
 	// We do not touch MU1 audio files
 	for _, i := range audioKeys {
 		file := mu1Files.AudioFiles[i]
+		lang, ok := languages.LanguagesByMU1[i]
+		if !ok {
+			logger.Info("Skipping unmapped MU1 audio channel", "channel", i, "file", file)
+			continue
+		}
+
 		destinationFile := destinationPath.Append(file.Base())
 		f := wfutils.Execute(ctx, activities.Util.CopyFile, activities.MoveFileInput{
 			Source:      file,
 			Destination: destinationFile,
 		})
 		tasks = append(tasks, f)
-		filesToImport[languages.LanguagesByMU1[i].ISO6391] = destinationFile
+		filesToImport[lang.ISO6391] = destinationFile
 	}
 
 	var errs []error
