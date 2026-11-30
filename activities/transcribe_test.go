@@ -274,6 +274,46 @@ func TestTranscribe_ReportsTheModel(t *testing.T) {
 	}
 }
 
+// A job with no speech completes like any other and says so; older transcribers
+// leave the field out, which reads as speech
+func TestTranscribe_ReportsNoSpeech(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{name: "no speech", body: `,"no_speech":true`, want: true},
+		{name: "speech", body: `,"no_speech":false`, want: false},
+		{name: "not reported", body: ``, want: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodPost {
+					_, _ = w.Write([]byte(`{"id":"job-1","status":"QUEUED"}`))
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"id":"job-1","status":"COMPLETED","output_path":"/mnt/temp/out","results":[
+					"/mnt/temp/out/in.json","/mnt/temp/out/in.srt","/mnt/temp/out/in.txt"]%s}`, test.body)
+			}))
+			t.Cleanup(server.Close)
+
+			client, err := transcribe.NewClient(transcriberConfig(server.URL))
+			require.NoError(t, err)
+			ta := &TranscriberActivities{Client: client}
+			env := activityEnv(t)
+			env.RegisterActivity(ta.Transcribe)
+
+			val, err := env.ExecuteActivity(ta.Transcribe, transcribeParams())
+			require.NoError(t, err)
+
+			var response TranscribeResponse
+			require.NoError(t, val.Get(&response))
+			assert.Equal(t, test.want, response.NoSpeech)
+		})
+	}
+}
+
 // transcriberPolling submits job-1 and answers every poll with pollStatus/pollBody
 func transcriberPolling(t *testing.T, pollStatus int, pollBody string) *TranscriberActivities {
 	t.Helper()

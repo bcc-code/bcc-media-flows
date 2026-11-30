@@ -30,6 +30,9 @@ type TranscribeResponse struct {
 	// Model is the model the transcriber reports it used, or the requested one when it
 	// does not say. Empty when neither is known.
 	Model string `json:",omitempty"`
+	// NoSpeech is true when the audio held nothing to transcribe. The transcript files
+	// still exist, but are empty, so there is nothing to deliver.
+	NoSpeech bool `json:",omitempty"`
 }
 
 // TranscriberJobTimeoutErrorType marks a Transcribe failure because the transcriber
@@ -127,7 +130,7 @@ func (ta *TranscriberActivities) transcribe(
 		return nil, err
 	}
 
-	log.Info("Finished Transcribe")
+	log.Info("Finished Transcribe", "noSpeech", jobData.NoSpeech)
 
 	model := jobData.Model
 	if model == "" {
@@ -143,6 +146,7 @@ func (ta *TranscriberActivities) transcribe(
 			WordsSRTPath: paths.MustParse(filepath.Join(jobData.OutputPath, fileName+".words.srt")),
 			TXTPath:      paths.MustParse(filepath.Join(jobData.OutputPath, fileName+".txt")),
 			Model:        model,
+			NoSpeech:     jobData.NoSpeech,
 		}, nil
 	}
 
@@ -152,6 +156,7 @@ func (ta *TranscriberActivities) transcribe(
 		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "transcription_results", err)
 	}
 	response.Model = model
+	response.NoSpeech = jobData.NoSpeech
 
 	return response, nil
 }

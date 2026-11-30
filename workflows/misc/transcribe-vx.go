@@ -147,6 +147,16 @@ func TranscribeVX(
 		return err
 	}
 
+	// Nothing was said, so there is nothing to deliver. That is a finished job, not a
+	// failure, and the empty files must not replace a transcript the item already has
+	if transcriptionJob.NoSpeech {
+		logger.Info("No speech found, nothing to import", "vxid", params.VXID)
+		if params.NotificationChannel != nil {
+			wfutils.SendTelegramText(ctx, *params.NotificationChannel, fmt.Sprintf("🟦 Transcription found no speech for VXID: %s, nothing imported", params.VXID))
+		}
+		return nil
+	}
+
 	if params.Destination.IsMediaBrain() {
 		return importTranscriptToMediaBrain(ctx, params, transcriptionJob)
 	}

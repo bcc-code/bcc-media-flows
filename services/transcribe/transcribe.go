@@ -112,6 +112,9 @@ type TranscribeJob struct {
 	Duration     string   `json:"duration"`
 	Priority     int      `json:"priority"`
 	Error        string   `json:"error,omitempty"`
+	// NoSpeech is true on a COMPLETED job whose audio held nothing to transcribe. Its
+	// transcript files are written, but empty. Older transcribers leave it out
+	NoSpeech bool `json:"no_speech"`
 }
 
 // TimedOut reports whether the transcriber stopped the job at its time limit

@@ -167,6 +167,46 @@ func (s *TranscribeVXTestSuite) Test_MediaBrainDestinationSkipsMediabanken() {
 	s.Equal("nb-whisper-large-v3", brainInput.Model)
 }
 
+// Audio without speech is a finished transcription with nothing to deliver: the
+// workflow succeeds and the empty files reach neither Mediabanken nor Media Brain.
+func (s *TranscribeVXTestSuite) Test_NoSpeechSucceedsWithoutImporting() {
+	for _, destination := range []TranscriptionDestination{{}, TranscriptionDestinationMediaBrain} {
+		s.Run(destination.String(), func() {
+			env := s.NewTestWorkflowEnvironment()
+
+			audio := paths.MustParse("/mnt/temp/workflows/run/audio.wav")
+
+			env.OnActivity(activities.Vidispine.GetFileFromVXActivity, mock.Anything, mock.Anything).
+				Return(&vsactivity.GetFileFromVXResult{FilePath: paths.MustParse("/mnt/isilon/lowres.mp4")}, nil)
+			env.OnActivity(activities.Util.CreateFolder, mock.Anything, mock.Anything).Return(nil, nil)
+			env.OnActivity(activities.Audio.PrepareForTranscription, mock.Anything, mock.Anything).
+				Return(&activities.PrepareTranscriptionResult{OutputPath: &audio, HasAudio: true}, nil)
+			env.OnActivity(activities.Transcriber.Transcribe, mock.Anything, mock.Anything).
+				Return(func(_ context.Context, input activities.TranscribeParams) (*activities.TranscribeResponse, error) {
+					out := input.DestinationPath
+					return &activities.TranscribeResponse{
+						JSONPath:     out.Append("audio.json"),
+						SRTPath:      out.Append("audio.srt"),
+						WordsSRTPath: out.Append("audio.words.srt"),
+						TXTPath:      out.Append("audio.txt"),
+						NoSpeech:     true,
+					}, nil
+				})
+
+			env.OnActivity(activities.MediaBrain.ImportTranscriptToMediaBrain, mock.Anything, mock.Anything).Return(nil, nil).Never()
+			env.OnActivity(activities.Util.CopyFile, mock.Anything, mock.Anything).Return(nil, nil).Never()
+			env.OnActivity(activities.Vidispine.ImportFileAsShapeActivity, mock.Anything, mock.Anything).Return(nil, nil).Never()
+			env.OnActivity(activities.Vidispine.SetVXMetadataFieldActivity, mock.Anything, mock.Anything).Return(nil, nil).Never()
+
+			env.ExecuteWorkflow(TranscribeVX, TranscribeVXInput{Language: "no", VXID: "VX-1", Destination: destination})
+
+			s.Require().True(env.IsWorkflowCompleted())
+			s.Require().NoError(env.GetWorkflowError())
+			env.AssertExpectations(s.T())
+		})
+	}
+}
+
 func TestTranscribeVXTestSuite(t *testing.T) {
 	suite.Run(t, new(TranscribeVXTestSuite))
 }
