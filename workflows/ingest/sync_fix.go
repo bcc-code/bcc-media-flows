@@ -16,6 +16,17 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
+// maxAutoAdjustmentMs is the largest automatically calculated shift that is applied.
+// A manual adjustment is applied as given.
+const maxAutoAdjustmentMs = 1000
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
 type IngestSyncFixParams struct {
 	VXID       string
 	Adjustment int
@@ -46,6 +57,23 @@ func IngestSyncFix(ctx workflow.Context, params IngestSyncFixParams) error {
 		params.Adjustment, err = calculateAudioAdjustment(ctx, params.VXID, audioPaths)
 		if err != nil {
 			return err
+		}
+
+		if params.Adjustment == 0 {
+			logger.Info("Automatic adjustment is zero, nothing to apply", "vxid", params.VXID)
+			return nil
+		}
+
+		// The audio is rewritten in place, so a bad measurement destroys the sync. Real
+		// drift between the reaper and the video is well under a second; anything larger
+		// is the diff matching the wrong part of the recording, not a real offset.
+		if absInt(params.Adjustment) > maxAutoAdjustmentMs {
+			logger.Warn("Automatic adjustment too large, skipping",
+				"vxid", params.VXID, "adjustmentMs", params.Adjustment, "maxMs", maxAutoAdjustmentMs)
+			wfutils.SendTelegramText(ctx, telegram.ChatVOD, fmt.Sprintf(
+				"🟧 `%s`\n\nAutomatic adjustment of %dms exceeds %dms, skipping. Audio was NOT changed.\nCheck sync manually and use the ingest sync fix in the trigger UI if needed.",
+				params.VXID, params.Adjustment, maxAutoAdjustmentMs))
+			return nil
 		}
 	}
 

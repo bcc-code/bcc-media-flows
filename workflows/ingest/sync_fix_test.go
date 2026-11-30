@@ -2,11 +2,13 @@ package ingestworkflows
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/bcc-code/bcc-media-flows/activities"
 	"github.com/bcc-code/bcc-media-flows/paths"
 	"github.com/bcc-code/bcc-media-flows/services/telegram"
+	"github.com/bcc-code/bcc-media-flows/services/vidispine/vsapi"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 	"go.temporal.io/sdk/testsuite"
@@ -127,6 +129,82 @@ func (s *SyncFixTestSuite) Test_AllLanguagesFail_ReportsEveryCause() {
 	// errors.Join, not just the first failure.
 	s.Contains(err.Error(), "nor copy failed")
 	s.Contains(err.Error(), "eng copy failed")
+}
+
+// mockAutoAdjustment makes the automatic calculation return diffMs.
+func (s *SyncFixTestSuite) mockAutoAdjustment(env *testsuite.TestWorkflowEnvironment, diffMs int) {
+	videoPath := paths.New(paths.TempDrive, "video.mxf")
+	env.OnActivity(activities.Vidispine.GetShapes, mock.Anything, mock.Anything).Return(&vsapi.ShapeResult{
+		Shape: []vsapi.Shape{{
+			Tag: []string{"original"},
+			ContainerComponent: vsapi.ContainerComponent{
+				File: []vsapi.File{{URI: []string{"file://" + videoPath.Local()}}},
+			},
+			AudioComponent: []vsapi.AudioComponent{{ChannelCount: 2}},
+		}},
+	}, nil)
+
+	prepared := paths.New(paths.TempDrive, "prepared.wav")
+	env.OnActivity(activities.Audio.PrepareForTranscription, mock.Anything, mock.Anything).Return(
+		&activities.PrepareTranscriptionResult{OutputPath: &prepared, HasAudio: true}, nil)
+	env.OnActivity(activities.Util.GetAudioDiff, mock.Anything, mock.Anything).Return(
+		&activities.GetAudioDiffResult{Difference: diffMs}, nil)
+}
+
+// A calculated shift above a second is a bad measurement: the audio must be left alone
+// and the workflow must not fail.
+func (s *SyncFixTestSuite) Test_AutoAdjustmentTooLarge_SkipsWithoutTouchingAudio() {
+	for _, diff := range []int{1500, -1500} {
+		env := s.NewTestWorkflowEnvironment()
+		s.mockAutoAdjustment(env, diff)
+
+		// Registered before mockCommon, whose catch-all telegram mock would otherwise match first.
+		var warned bool
+		env.OnActivity(activities.Util.SendTelegramMessage, mock.Anything, mock.MatchedBy(func(m *telegram.Message) bool {
+			if m != nil && strings.Contains(m.Markdown, "exceeds") {
+				warned = true
+			}
+			return true
+		})).Return(&telegram.Message{}, nil).Maybe()
+		s.mockCommon(env)
+
+		env.ExecuteWorkflow(IngestSyncFix, IngestSyncFixParams{VXID: "VX-1"})
+		s.True(env.IsWorkflowCompleted())
+		s.NoError(env.GetWorkflowError())
+		s.True(warned, "a skip must be reported (diff %d)", diff)
+		env.AssertNotCalled(s.T(), "RcloneCopyFile", mock.Anything, mock.Anything)
+		env.AssertNotCalled(s.T(), "PrependSilence", mock.Anything, mock.Anything)
+		env.AssertNotCalled(s.T(), "TrimFile", mock.Anything, mock.Anything)
+	}
+}
+
+// A calculated shift within the limit is applied as before.
+func (s *SyncFixTestSuite) Test_AutoAdjustmentWithinLimit_IsApplied() {
+	env := s.NewTestWorkflowEnvironment()
+	s.mockCommon(env)
+	s.mockAutoAdjustment(env, 500)
+
+	env.OnActivity(activities.Util.RcloneCopyFile, mock.Anything, mock.Anything).Return(1, nil)
+	env.OnActivity(activities.Util.RcloneWaitForJob, mock.Anything, mock.Anything).Return(true, nil)
+
+	env.ExecuteWorkflow(IngestSyncFix, IngestSyncFixParams{VXID: "VX-1"})
+	s.True(env.IsWorkflowCompleted())
+	s.NoError(env.GetWorkflowError())
+	env.AssertNumberOfCalls(s.T(), "PrependSilence", 2)
+}
+
+// The limit only guards the automatic measurement; an operator's value is trusted.
+func (s *SyncFixTestSuite) Test_ManualAdjustmentAboveLimit_IsApplied() {
+	env := s.NewTestWorkflowEnvironment()
+	s.mockCommon(env)
+
+	env.OnActivity(activities.Util.RcloneCopyFile, mock.Anything, mock.Anything).Return(1, nil)
+	env.OnActivity(activities.Util.RcloneWaitForJob, mock.Anything, mock.Anything).Return(true, nil)
+
+	env.ExecuteWorkflow(IngestSyncFix, IngestSyncFixParams{VXID: "VX-1", Adjustment: 2000})
+	s.True(env.IsWorkflowCompleted())
+	s.NoError(env.GetWorkflowError())
+	env.AssertNumberOfCalls(s.T(), "PrependSilence", 2)
 }
 
 func TestSyncFixTestSuite(t *testing.T) {
