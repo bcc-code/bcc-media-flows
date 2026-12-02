@@ -18,6 +18,7 @@ var WorkerWorkflows = []any{
 	miscworkflows.TranscodeHAP,
 	miscworkflows.TranscribeFile,
 	miscworkflows.TranscribeVX,
+	miscworkflows.BatchTranscribeVX,
 	miscworkflows.WatchFolderTranscode,
 	miscworkflows.HandleMultitrackFile,
 	miscworkflows.MoveMBFile,

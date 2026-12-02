@@ -202,3 +202,41 @@ func nonRetryableMediaBrainError(err error) error {
 	}
 	return err
 }
+
+type MediaBrainTranscribedVXIDsParams struct {
+	VXIDs []string
+	// Model is the source of the tracks to look for, such as "nb-whisper-large"
+	Model string
+}
+
+// MediaBrainTranscribedVXIDs returns the VX IDs whose Brain asset already has a
+// track from Model, in the order given
+func (a *MediaBrainActivities) MediaBrainTranscribedVXIDs(ctx context.Context, params MediaBrainTranscribedVXIDsParams) ([]string, error) {
+	logger := activity.GetLogger(ctx)
+
+	if a.Client == nil {
+		return nil, temporal.NewNonRetryableApplicationError("media brain client not configured", "mediabrain_not_configured", nil)
+	}
+	if strings.TrimSpace(params.Model) == "" {
+		return nil, temporal.NewNonRetryableApplicationError("model is required", "invalid_input", nil)
+	}
+
+	transcribed := []string{}
+	for _, vxID := range params.VXIDs {
+		activity.RecordHeartbeat(ctx, vxID)
+		has, err := a.Client.HasTrackFrom(ctx, vxID, params.Model)
+		if errors.Is(err, mediabrain.ErrAmbiguousAsset) {
+			// TranscribeVX would fail on it too, after the transcription. Not skipped,
+			// so the failure shows
+			logger.Warn("More than one Brain asset has this VX ID", "vxid", vxID)
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("checking %s in Media Brain: %w", vxID, err)
+		}
+		if has {
+			transcribed = append(transcribed, vxID)
+		}
+	}
+	return transcribed, nil
+}

@@ -127,6 +127,51 @@ func (a Activities) SearchItemsByMetadataField(ctx context.Context, params Searc
 	return a.Client.SearchByMetadataField(params.Name, params.Value)
 }
 
+type SearchItemIDsParams struct {
+	// MediaTypes restricts the search, e.g. "video". Empty means every type.
+	MediaTypes []string
+	// First is the 1-based position of the first item
+	First int
+	// Number is the page size, at most 1000
+	Number int
+	// NewestFirst sorts by creation time, newest first. Items created during a
+	// paged run land in front and push the pages back, so a page may repeat
+	// items but never misses one
+	NewestFirst bool
+}
+
+type SearchItemIDsResult struct {
+	Hits int
+	IDs  []string
+}
+
+// SearchItemIDs returns one page of item IDs from an item search
+func (a Activities) SearchItemIDs(ctx context.Context, params SearchItemIDsParams) (*SearchItemIDsResult, error) {
+	log := activity.GetLogger(ctx)
+	log.Info("Starting SearchItemIDs", "mediaTypes", params.MediaTypes, "first", params.First, "number", params.Number)
+
+	search := vsapi.ItemSearchParams{
+		MediaTypes: params.MediaTypes,
+		First:      params.First,
+		Number:     params.Number,
+	}
+	if params.NewestFirst {
+		search.SortField = "created"
+		search.SortDescending = true
+	}
+
+	result, err := a.Client.SearchItems(search)
+	if err != nil {
+		return nil, fmt.Errorf("searching items: %w", err)
+	}
+
+	ids := make([]string, 0, len(result.Items))
+	for _, item := range result.Items {
+		ids = append(ids, item.ID)
+	}
+	return &SearchItemIDsResult{Hits: result.Hits, IDs: ids}, nil
+}
+
 // UpdateAssetRelations attempts to find languages of related audio files and update the metadata
 // of this asset with the link
 func (a Activities) UpdateAssetRelations(ctx context.Context, params VXOnlyParam) ([]string, error) {

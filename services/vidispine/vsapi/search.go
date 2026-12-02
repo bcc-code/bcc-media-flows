@@ -93,13 +93,21 @@ type searchFacetRequest struct {
 	Field   string   `xml:"field"`
 }
 
+// searchSort orders the results by a field.
+type searchSort struct {
+	XMLName xml.Name `xml:"sort"`
+	Field   string   `xml:"field"`
+	Order   string   `xml:"order"`
+}
+
 // fullItemSearchDocument is the search body used by SearchItems. Element order
-// (text, field, facet) follows the ItemSearchDocument schema sequence.
+// (text, field, sort, facet) follows the ItemSearchDocument schema sequence.
 type fullItemSearchDocument struct {
 	XMLName xml.Name             `xml:"ItemSearchDocument"`
 	Xmlns   string               `xml:"xmlns,attr"`
 	Text    string               `xml:"text,omitempty"`
 	Fields  []searchFieldMulti   `xml:"field,omitempty"`
+	Sort    *searchSort          `xml:"sort,omitempty"`
 	Facets  []searchFacetRequest `xml:"facet,omitempty"`
 }
 
@@ -137,6 +145,11 @@ type ItemSearchParams struct {
 	Number int
 	// Facet, when true, requests mediaType value counts in the response.
 	Facet bool
+	// SortField orders the results by this field (e.g. "created"). Empty leaves
+	// Vidispine's order.
+	SortField string
+	// SortDescending reverses SortField's order.
+	SortDescending bool
 }
 
 // SearchItems runs a paginated item search and returns the items' terse
@@ -157,6 +170,13 @@ func (c *Client) SearchItems(p ItemSearchParams) (*ItemSearchResult, error) {
 	}
 	if len(p.MediaTypes) > 0 {
 		doc.Fields = append(doc.Fields, searchFieldMulti{Name: "mediaType", Values: p.MediaTypes})
+	}
+	if p.SortField != "" {
+		order := "ascending"
+		if p.SortDescending {
+			order = "descending"
+		}
+		doc.Sort = &searchSort{Field: p.SortField, Order: order}
 	}
 	if p.Facet {
 		doc.Facets = append(doc.Facets, searchFacetRequest{Field: "mediaType"})

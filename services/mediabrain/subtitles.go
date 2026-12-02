@@ -219,3 +219,37 @@ func (c *Client) ImportSubtitles(ctx context.Context, input ImportSubtitlesInput
 	}
 	return &out.ImportSubtitles, nil
 }
+
+// model is the deprecated name of source. It is asked for instead, so the query
+// also works against a Brain from before source existed
+const assetTrackSourcesQuery = `query AssetTrackSources($assetId: ID!) {
+  subtitleTracks(assetId: $assetId, history: true) { model }
+}`
+
+// HasTrackFrom reports whether any revision of any subtitle track on the asset
+// imported from legacyID came from model, such as "nb-whisper-large". An asset
+// Brain doesn't have yet has none.
+func (c *Client) HasTrackFrom(ctx context.Context, legacyID, model string) (bool, error) {
+	asset, err := c.FindAssetByLegacyID(ctx, legacyID)
+	if errors.Is(err, ErrAssetNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+
+	var out struct {
+		SubtitleTracks []struct {
+			Model *string `json:"model"`
+		} `json:"subtitleTracks"`
+	}
+	if err := c.do(ctx, assetTrackSourcesQuery, map[string]any{"assetId": asset.ID}, &out); err != nil {
+		return false, fmt.Errorf("listing subtitle tracks of asset %s: %w", asset.ID, err)
+	}
+	for _, track := range out.SubtitleTracks {
+		if track.Model != nil && *track.Model == model {
+			return true, nil
+		}
+	}
+	return false, nil
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -192,4 +193,58 @@ func TestImportFromVidispine_AlreadyImported(t *testing.T) {
 	})
 	_, err := c.ImportFromVidispine(context.Background(), "VX-1", 1)
 	assert.ErrorIs(t, err, ErrConflict)
+}
+
+// brainServer answers the asset lookup with assets, and the track listing with tracks
+func brainServer(t *testing.T, assets, tracks string) (*Client, *[]string) {
+	t.Helper()
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"access_token":"jwt-1","token_type":"Bearer","expires_in":300}`))
+			return
+		}
+		var body struct {
+			Query string `json:"query"`
+		}
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		queries = append(queries, body.Query)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(body.Query, "subtitleTracks") {
+			_, _ = w.Write([]byte(tracks))
+		} else {
+			_, _ = w.Write([]byte(assets))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return NewClient(testConfig{base: srv.URL, token: srv.URL + "/token"}), &queries
+}
+
+func TestHasTrackFrom(t *testing.T) {
+	asset := `{"data":{"assets":{"nodes":[{"id":"a1","versions":{"nodes":[{"id":"v1","number":1}]}}]}}}`
+
+	c, _ := brainServer(t, asset, `{"data":{"subtitleTracks":[{"model":null},{"model":"whisper-cpp-large-v3"},{"model":"nb-whisper-large"}]}}`)
+	has, err := c.HasTrackFrom(context.Background(), "VX-1", "nb-whisper-large")
+	require.NoError(t, err)
+	assert.True(t, has)
+
+	c, _ = brainServer(t, asset, `{"data":{"subtitleTracks":[{"model":"whisper-cpp-large-v3"}]}}`)
+	has, err = c.HasTrackFrom(context.Background(), "VX-1", "nb-whisper-large")
+	require.NoError(t, err)
+	assert.False(t, has)
+}
+
+func TestHasTrackFrom_AssetNotInBrain(t *testing.T) {
+	c, queries := brainServer(t, `{"data":{"assets":{"nodes":[]}}}`, `{}`)
+	has, err := c.HasTrackFrom(context.Background(), "VX-1", "nb-whisper-large")
+	require.NoError(t, err)
+	assert.False(t, has)
+	assert.Len(t, *queries, 1, "no track listing without an asset")
+}
+
+func TestHasTrackFrom_AmbiguousIsAnError(t *testing.T) {
+	c, _ := brainServer(t, `{"data":{"assets":{"nodes":[{"id":"a1"},{"id":"a2"}]}}}`, `{}`)
+	_, err := c.HasTrackFrom(context.Background(), "VX-1", "nb-whisper-large")
+	assert.ErrorIs(t, err, ErrAmbiguousAsset)
 }
