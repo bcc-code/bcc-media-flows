@@ -60,24 +60,12 @@ func TestGetQueueForActivityRoutesByStruct(t *testing.T) {
 	assert.Equal(t, environment.GetWorkerQueue(), GetQueueForActivity("SomethingNobodyDefined"))
 }
 
-func TestTranscribeStaysOnTheWorkerQueueUntilEnabled(t *testing.T) {
-	setEnv(t, "TRANSCRIBE_QUEUE_ENABLED", "")
-
-	assert.Equal(t, environment.QueueWorker, GetQueueForActivity(Transcriber.Transcribe))
-}
-
-func TestTranscribeMovesToTheTranscribeQueueWhenEnabled(t *testing.T) {
-	setEnv(t, "TRANSCRIBE_QUEUE_ENABLED", "true")
-
-	assert.Equal(t, environment.QueueTranscribe, GetQueueForActivity(Transcriber.Transcribe))
-}
-
-func TestTranscribeFollowsTheDebugQueue(t *testing.T) {
-	setEnv(t, "QUEUE", environment.QueueDebug)
-
-	for _, enabled := range []string{"", "true"} {
-		setEnv(t, "TRANSCRIBE_QUEUE_ENABLED", enabled)
-		assert.Equal(t, environment.QueueDebug, GetQueueForActivity(Transcriber.Transcribe), "enabled=%q", enabled)
+// The transcriber serves Transcribe itself, on the transcribe queue, whatever queue
+// this process is configured for: no flows worker, debug included, can run it
+func TestTranscribeRunsOnTheTranscribeQueue(t *testing.T) {
+	for _, queue := range []string{"", environment.QueueWorker, environment.QueueDebug} {
+		setEnv(t, "QUEUE", queue)
+		assert.Equal(t, environment.QueueTranscribe, GetQueueForActivity(Transcriber.Transcribe), "QUEUE=%q", queue)
 	}
 }
 

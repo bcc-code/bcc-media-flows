@@ -7,7 +7,6 @@ import (
 	"github.com/bcc-code/bcc-media-flows/internal/bootstrap"
 	cantemo "github.com/bcc-code/bcc-media-flows/services/cantemo"
 	"github.com/bcc-code/bcc-media-flows/services/subtrans"
-	"github.com/bcc-code/bcc-media-flows/services/transcribe"
 	"github.com/bcc-code/bcc-media-flows/services/vidispine/vsapi"
 	"log"
 	"os"
@@ -174,12 +173,6 @@ func buildClients(cfg *environment.Config) {
 	activities.Util.Vidispine = vsClient
 	activities.Util.Subtrans = subtrans.NewClient(cfg.Subtrans)
 
-	transcriberClient, err := transcribe.NewClient(cfg.Services)
-	if err != nil {
-		log.Printf("Error creating transcriber client: %v", err)
-	}
-	activities.Transcriber.Client = transcriberClient
-
 	activities.MediaBrain.Client = mediabrain.NewClient(cfg.MediaBrain)
 
 	activities.Directus = &activities.DirectusActivities{
@@ -233,7 +226,6 @@ func registerWorker(c client.Client, queue string, options worker.Options) {
 
 		registerActivitiesInStruct(w, activities.Vizualizer)
 		registerActivitiesInStruct(w, activities.QScan)
-		registerActivitiesInStruct(w, activities.Transcriber)
 		registerActivitiesInStruct(w, activities.MediaBrain)
 
 		for _, wf := range workflows.WorkerWorkflows {
@@ -254,7 +246,6 @@ func registerWorker(c client.Client, queue string, options worker.Options) {
 		registerActivitiesInStruct(w, activities.ClickUp)
 		registerActivitiesInStruct(w, activities.Vizualizer)
 		registerActivitiesInStruct(w, activities.QScan)
-		registerActivitiesInStruct(w, activities.Transcriber)
 		registerActivitiesInStruct(w, activities.MediaBrain)
 
 		for _, wf := range workflows.WorkerWorkflows {
@@ -266,9 +257,6 @@ func registerWorker(c client.Client, queue string, options worker.Options) {
 		registerActivitiesInStruct(w, activities.Audio)
 	case environment.QueueLiveIngest:
 		registerActivitiesInStruct(w, activities.Live)
-	case environment.QueueTranscribe:
-		registerActivitiesInStruct(w, activities.Transcriber)
-
 	}
 
 	fmt.Println("STARTING")

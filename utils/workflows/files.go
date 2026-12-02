@@ -295,6 +295,27 @@ func RcloneCopyFileWithNotifications(ctx workflow.Context, source, destination p
 	return nil
 }
 
+// S3CopyFile copies one file to, from or within S3 and waits for it. Either side is
+// an s3://bucket/key URL or a path paths.Parse accepts
+func S3CopyFile(ctx workflow.Context, source, destination string, priority rclone.Priority) error {
+	jobID, err := Execute(ctx, activities.Util.S3CopyFile, activities.S3CopyFileInput{
+		Source:      source,
+		Destination: destination,
+		Priority:    priority,
+	}).Result(ctx)
+	if err != nil {
+		return err
+	}
+	success, err := Execute(ctx, activities.Util.RcloneWaitForJob, activities.RcloneWaitForJobInput{JobID: jobID}).Result(ctx)
+	if err != nil {
+		return err
+	}
+	if !success {
+		return fmt.Errorf("copying %s to %s: rclone job failed", source, destination)
+	}
+	return nil
+}
+
 func RcloneMoveFile(ctx workflow.Context, source, destination paths.Path, priority rclone.Priority) error {
 	jobID, err := Execute(ctx, activities.Util.RcloneMoveFile, activities.RcloneFileInput{
 		Source:      source,

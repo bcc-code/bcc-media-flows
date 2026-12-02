@@ -10,6 +10,7 @@ import (
 	"github.com/bcc-code/bcc-media-flows/activities"
 	vsactivity "github.com/bcc-code/bcc-media-flows/activities/vidispine"
 	"github.com/bcc-code/bcc-media-flows/paths"
+	"github.com/bcc-code/bcc-media-flows/services/rclone"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -22,9 +23,9 @@ type TranscribeVXTestSuite struct {
 	testsuite.WorkflowTestSuite
 }
 
-// The transcriber can't write to Isilon, so it gets the temp folder, and the
-// transcripts are copied to aux before anything imports them
-func (s *TranscribeVXTestSuite) Test_TranscribesToTempAndImportsFromAux() {
+// The audio goes up to the run's S3 folder, and the transcripts come from there
+// straight to aux, where Vidispine imports them
+func (s *TranscribeVXTestSuite) Test_TranscribesViaS3AndImportsFromAux() {
 	env := s.NewTestWorkflowEnvironment()
 	env.RegisterWorkflow(ImportSidecarSubtitle)
 
@@ -35,6 +36,7 @@ func (s *TranscribeVXTestSuite) Test_TranscribesToTempAndImportsFromAux() {
 	env.OnActivity(activities.Util.CreateFolder, mock.Anything, mock.Anything).Return(nil, nil)
 	env.OnActivity(activities.Audio.PrepareForTranscription, mock.Anything, mock.Anything).
 		Return(&activities.PrepareTranscriptionResult{OutputPath: &audio, HasAudio: true}, nil)
+	s3Copies := mockS3Copies(env)
 
 	var transcribeInput activities.TranscribeParams
 	env.OnActivity(activities.Transcriber.Transcribe, mock.Anything, mock.MatchedBy(func(input activities.TranscribeParams) bool {
@@ -43,23 +45,14 @@ func (s *TranscribeVXTestSuite) Test_TranscribesToTempAndImportsFromAux() {
 	})).Return(func(_ context.Context, input activities.TranscribeParams) (*activities.TranscribeResponse, error) {
 		out := input.DestinationPath
 		return &activities.TranscribeResponse{
-			JSONPath:     out.Append("audio.json"),
-			SRTPath:      out.Append("audio.srt"),
-			WordsSRTPath: out.Append("audio.words.srt"),
-			TXTPath:      out.Append("audio.txt"),
+			JSONPath:     out + "/audio.json",
+			SRTPath:      out + "/audio.srt",
+			WordsSRTPath: out + "/audio.words.srt",
+			TXTPath:      out + "/audio.txt",
 		}, nil
 	})
 
 	var mu sync.Mutex
-	var copies []activities.MoveFileInput
-	env.OnActivity(activities.Util.CopyFile, mock.Anything, mock.Anything).
-		Return(func(_ context.Context, input activities.MoveFileInput) (*activities.FileResult, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			copies = append(copies, input)
-			return &activities.FileResult{Path: input.Destination}, nil
-		})
-
 	var imported []paths.Path
 	env.OnActivity(activities.Vidispine.ImportFileAsShapeActivity, mock.Anything, mock.Anything).
 		Return(func(_ context.Context, input vsactivity.ImportFileAsShapeParams) (*vsactivity.ImportFileResult, error) {
@@ -91,17 +84,24 @@ func (s *TranscribeVXTestSuite) Test_TranscribesToTempAndImportsFromAux() {
 	s.Require().True(env.IsWorkflowCompleted())
 	s.Require().NoError(env.GetWorkflowError())
 
-	s.Equal(paths.TempDrive, transcribeInput.DestinationPath.Drive)
+	s3Folder := transcribeInput.DestinationPath
+	s.True(strings.HasPrefix(s3Folder, "s3://transcriber-temp/workflows/"), "transcribed to %s", s3Folder)
+	s.Equal(s3Folder+"/audio.wav", transcribeInput.File)
 
 	isAux := func(p paths.Path) bool {
 		return p.Drive == paths.IsilonDrive && strings.HasPrefix(p.Path, "Production/aux/")
 	}
 
-	s.Require().Len(copies, 3)
-	for _, c := range copies {
-		s.Equal(paths.TempDrive, c.Source.Drive, "copied from %s", c.Source.Path)
-		s.True(isAux(c.Destination), "copied to %s", c.Destination.Path)
+	s.Require().Len(*s3Copies, 4)
+	s.Equal(activities.S3CopyFileInput{Source: audio.Rclone(), Destination: s3Folder + "/audio.wav", Priority: rclone.PriorityNormal}, (*s3Copies)[0])
+	var copiedNames []string
+	for _, c := range (*s3Copies)[1:] {
+		s.True(strings.HasPrefix(c.Source, s3Folder+"/"), "copied from %s", c.Source)
+		dest := paths.MustParse(c.Destination)
+		s.True(isAux(dest), "copied to %s", c.Destination)
+		copiedNames = append(copiedNames, dest.Base())
 	}
+	s.Equal([]string{"audio.json", "audio.srt", "audio.txt"}, copiedNames)
 
 	s.Require().Len(imported, 2)
 	for _, p := range imported {
@@ -112,8 +112,8 @@ func (s *TranscribeVXTestSuite) Test_TranscribesToTempAndImportsFromAux() {
 	s.Equal("audio.txt", readPath.Base())
 }
 
-// With Media Brain as destination the SRT goes there, straight from temp, and
-// nothing is copied to aux or imported into Mediabanken.
+// With Media Brain as destination the SRT and JSON come from S3 to temp for the
+// import, and nothing goes to aux or into Mediabanken.
 func (s *TranscribeVXTestSuite) Test_MediaBrainDestinationSkipsMediabanken() {
 	env := s.NewTestWorkflowEnvironment()
 
@@ -124,16 +124,17 @@ func (s *TranscribeVXTestSuite) Test_MediaBrainDestinationSkipsMediabanken() {
 	env.OnActivity(activities.Util.CreateFolder, mock.Anything, mock.Anything).Return(nil, nil)
 	env.OnActivity(activities.Audio.PrepareForTranscription, mock.Anything, mock.Anything).
 		Return(&activities.PrepareTranscriptionResult{OutputPath: &audio, HasAudio: true}, nil)
+	s3Copies := mockS3Copies(env)
 	var requestedModel string
 	env.OnActivity(activities.Transcriber.Transcribe, mock.Anything, mock.Anything).
 		Return(func(_ context.Context, input activities.TranscribeParams) (*activities.TranscribeResponse, error) {
 			requestedModel = input.Model
 			out := input.DestinationPath
 			return &activities.TranscribeResponse{
-				JSONPath:     out.Append("audio.json"),
-				SRTPath:      out.Append("audio.srt"),
-				WordsSRTPath: out.Append("audio.words.srt"),
-				TXTPath:      out.Append("audio.txt"),
+				JSONPath:     out + "/audio.json",
+				SRTPath:      out + "/audio.srt",
+				WordsSRTPath: out + "/audio.words.srt",
+				TXTPath:      out + "/audio.txt",
 				Model:        "nb-whisper-large-v3",
 			}, nil
 		})
@@ -146,7 +147,6 @@ func (s *TranscribeVXTestSuite) Test_MediaBrainDestinationSkipsMediabanken() {
 		},
 	)).Return(&activities.ImportTranscriptToMediaBrainResult{AssetID: "a1", TrackID: "t1", Revision: 1}, nil).Once()
 
-	env.OnActivity(activities.Util.CopyFile, mock.Anything, mock.Anything).Return(nil, nil).Never()
 	env.OnActivity(activities.Vidispine.ImportFileAsShapeActivity, mock.Anything, mock.Anything).Return(nil, nil).Never()
 	env.OnActivity(activities.Vidispine.SetVXMetadataFieldActivity, mock.Anything, mock.Anything).Return(nil, nil).Never()
 
@@ -163,6 +163,8 @@ func (s *TranscribeVXTestSuite) Test_MediaBrainDestinationSkipsMediabanken() {
 	s.Require().NotNil(brainInput.JSONPath)
 	s.Equal("audio.json", brainInput.JSONPath.Base())
 	s.Equal("nb-whisper-large", requestedModel)
+	// Upload, then the SRT and JSON to temp for the import to read
+	s.Len(*s3Copies, 3)
 	// Brain gets the model the transcriber reported, not the one asked for.
 	s.Equal("nb-whisper-large-v3", brainInput.Model)
 }
@@ -181,20 +183,20 @@ func (s *TranscribeVXTestSuite) Test_NoSpeechSucceedsWithoutImporting() {
 			env.OnActivity(activities.Util.CreateFolder, mock.Anything, mock.Anything).Return(nil, nil)
 			env.OnActivity(activities.Audio.PrepareForTranscription, mock.Anything, mock.Anything).
 				Return(&activities.PrepareTranscriptionResult{OutputPath: &audio, HasAudio: true}, nil)
+			s3Copies := mockS3Copies(env)
 			env.OnActivity(activities.Transcriber.Transcribe, mock.Anything, mock.Anything).
 				Return(func(_ context.Context, input activities.TranscribeParams) (*activities.TranscribeResponse, error) {
 					out := input.DestinationPath
 					return &activities.TranscribeResponse{
-						JSONPath:     out.Append("audio.json"),
-						SRTPath:      out.Append("audio.srt"),
-						WordsSRTPath: out.Append("audio.words.srt"),
-						TXTPath:      out.Append("audio.txt"),
+						JSONPath:     out + "/audio.json",
+						SRTPath:      out + "/audio.srt",
+						WordsSRTPath: out + "/audio.words.srt",
+						TXTPath:      out + "/audio.txt",
 						NoSpeech:     true,
 					}, nil
 				})
 
 			env.OnActivity(activities.MediaBrain.ImportTranscriptToMediaBrain, mock.Anything, mock.Anything).Return(nil, nil).Never()
-			env.OnActivity(activities.Util.CopyFile, mock.Anything, mock.Anything).Return(nil, nil).Never()
 			env.OnActivity(activities.Vidispine.ImportFileAsShapeActivity, mock.Anything, mock.Anything).Return(nil, nil).Never()
 			env.OnActivity(activities.Vidispine.SetVXMetadataFieldActivity, mock.Anything, mock.Anything).Return(nil, nil).Never()
 
@@ -203,8 +205,25 @@ func (s *TranscribeVXTestSuite) Test_NoSpeechSucceedsWithoutImporting() {
 			s.Require().True(env.IsWorkflowCompleted())
 			s.Require().NoError(env.GetWorkflowError())
 			env.AssertExpectations(s.T())
+			// Only the upload: empty transcripts aren't downloaded
+			s.Len(*s3Copies, 1)
 		})
 	}
+}
+
+// mockS3Copies records every S3CopyFile and lets its rclone job succeed
+func mockS3Copies(env *testsuite.TestWorkflowEnvironment) *[]activities.S3CopyFileInput {
+	var mu sync.Mutex
+	copies := &[]activities.S3CopyFileInput{}
+	env.OnActivity(activities.Util.S3CopyFile, mock.Anything, mock.Anything).
+		Return(func(_ context.Context, input activities.S3CopyFileInput) (int, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			*copies = append(*copies, input)
+			return len(*copies), nil
+		})
+	env.OnActivity(activities.Util.RcloneWaitForJob, mock.Anything, mock.Anything).Return(true, nil)
+	return copies
 }
 
 func TestTranscribeVXTestSuite(t *testing.T) {

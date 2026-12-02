@@ -9,7 +9,6 @@ import (
 	"github.com/orsinium-labs/enum"
 
 	"github.com/bcc-code/bcc-media-flows/paths"
-	"github.com/bcc-code/bcc-media-flows/services/rclone"
 	"github.com/bcc-code/bcc-media-flows/services/vidispine/vsapi"
 
 	"github.com/bcc-code/bcc-media-flows/services/telegram"
@@ -121,28 +120,7 @@ func TranscribeVX(
 		return nil
 	}
 
-	destinationPath, err := wfutils.GetWorkflowAuxOutputFolder(ctx)
-	if err != nil {
-		return err
-	}
-
-	// The transcriber can't write to Isilon, so it writes to temp and the transcripts
-	// are copied to aux. They have to end up there because Vidispine imports a shape
-	// by registering the file where it lies, and temp gets cleaned
-	transcribeToTemp := workflow.GetVersion(ctx, "transcribe-to-temp", workflow.DefaultVersion, 1) >= 1
-
-	transcribeDestination := destinationPath
-	if transcribeToTemp {
-		transcribeDestination = tempFolder
-	}
-
-	transcriptionJob, err := wfutils.Execute(ctx, activities.Transcriber.Transcribe, activities.TranscribeParams{
-		Language:        params.Language,
-		File:            *prepareResult.OutputPath,
-		DestinationPath: transcribeDestination,
-		Model:           params.Model,
-	}).Result(ctx)
-
+	transcriptionJob, err := transcribe(ctx, *prepareResult.OutputPath, params.Language, params.Model)
 	if err != nil {
 		return err
 	}
@@ -158,23 +136,32 @@ func TranscribeVX(
 	}
 
 	if params.Destination.IsMediaBrain() {
-		return importTranscriptToMediaBrain(ctx, params, transcriptionJob)
+		return importTranscriptToMediaBrain(ctx, params, tempFolder, transcriptionJob)
 	}
 
-	if transcribeToTemp {
-		// Copy rather than move: a retried move fails once the source is gone
-		for _, p := range []*paths.Path{&transcriptionJob.JSONPath, &transcriptionJob.SRTPath, &transcriptionJob.TXTPath} {
-			*p, err = wfutils.CopyToFolder(ctx, *p, destinationPath, rclone.PriorityNormal)
-			if err != nil {
-				return fmt.Errorf("copying transcript to aux folder: %w", err)
-			}
-		}
+	// Vidispine imports a shape by registering the file where it lies, so the
+	// transcripts go to aux, which isn't cleaned
+	auxFolder, err := wfutils.GetWorkflowAuxOutputFolder(ctx)
+	if err != nil {
+		return err
+	}
+	jsonPath, err := copyFromS3(ctx, transcriptionJob.JSONPath, auxFolder)
+	if err != nil {
+		return err
+	}
+	srtPath, err := copyFromS3(ctx, transcriptionJob.SRTPath, auxFolder)
+	if err != nil {
+		return err
+	}
+	txtPath, err := copyFromS3(ctx, transcriptionJob.TXTPath, auxFolder)
+	if err != nil {
+		return err
 	}
 
 	importJsonJob := wfutils.Execute(ctx, activities.Vidispine.ImportFileAsShapeActivity,
 		vsactivity.ImportFileAsShapeParams{
 			AssetID:  params.VXID,
-			FilePath: transcriptionJob.JSONPath,
+			FilePath: jsonPath,
 			ShapeTag: vsapi.ShapeTagTranscriptionJSON,
 			Replace:  true,
 		})
@@ -182,7 +169,7 @@ func TranscribeVX(
 	importSRTJob := wfutils.Execute(ctx, activities.Vidispine.ImportFileAsShapeActivity,
 		vsactivity.ImportFileAsShapeParams{
 			AssetID:  params.VXID,
-			FilePath: transcriptionJob.SRTPath,
+			FilePath: srtPath,
 			ShapeTag: vsapi.ShapeTagTranscribedSubtitleSRT,
 			Replace:  true,
 		})
@@ -216,7 +203,7 @@ func TranscribeVX(
 		ImportSidecarSubtitle,
 		ImportSidecarSubtitleInput{
 			VXID:     params.VXID,
-			FilePath: transcriptionJob.SRTPath,
+			FilePath: srtPath,
 			Language: "no",
 		},
 	)
@@ -228,7 +215,7 @@ func TranscribeVX(
 		wfutils.SendTelegramText(ctx, *params.NotificationChannel, fmt.Sprintf("🟦 Transcription import completed for VXID: %s", params.VXID))
 	}
 
-	txtValue, err := wfutils.ReadFile(ctx, transcriptionJob.TXTPath)
+	txtValue, err := wfutils.ReadFile(ctx, txtPath)
 	if err != nil {
 		return err
 	}
@@ -243,12 +230,22 @@ func TranscribeVX(
 // importTranscriptToMediaBrain delivers the SRT, with the words of the JSON, to Media
 // Brain in place of every Mediabanken step: no shapes, no sidecar and no metadata field
 // in Vidispine.
-func importTranscriptToMediaBrain(ctx workflow.Context, params TranscribeVXInput, transcript *activities.TranscribeResponse) error {
+func importTranscriptToMediaBrain(ctx workflow.Context, params TranscribeVXInput, tempFolder paths.Path, transcript *activities.TranscribeResponse) error {
+	// The import reads the files from disk
+	srtPath, err := copyFromS3(ctx, transcript.SRTPath, tempFolder)
+	if err != nil {
+		return err
+	}
+	jsonPath, err := copyFromS3(ctx, transcript.JSONPath, tempFolder)
+	if err != nil {
+		return err
+	}
+
 	res, err := wfutils.Execute(ctx, activities.MediaBrain.ImportTranscriptToMediaBrain, activities.ImportTranscriptToMediaBrainParams{
 		VXID:     params.VXID,
 		Language: params.Language,
-		SRTPath:  transcript.SRTPath,
-		JSONPath: &transcript.JSONPath,
+		SRTPath:  srtPath,
+		JSONPath: &jsonPath,
 		Model:    transcript.Model,
 	}).Result(ctx)
 	if err != nil {

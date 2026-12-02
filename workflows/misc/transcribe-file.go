@@ -2,7 +2,6 @@ package miscworkflows
 
 import (
 	"github.com/bcc-code/bcc-media-flows/paths"
-	"github.com/bcc-code/bcc-media-flows/services/rclone"
 	wfutils "github.com/bcc-code/bcc-media-flows/utils/workflows"
 
 	"github.com/bcc-code/bcc-media-flows/activities"
@@ -48,24 +47,19 @@ func TranscribeFile(
 		return nil
 	}
 
-	transcribeOutput, err := wfutils.Execute(ctx, activities.Transcriber.Transcribe, activities.TranscribeParams{
-		Language:        params.Language,
-		File:            *prepareResult.OutputPath,
-		DestinationPath: tempFolder,
-	}).Result(ctx)
-	if err != nil || transcribeOutput == nil {
-		return err
-	}
-
-	_, err = wfutils.MoveToFolder(ctx, transcribeOutput.JSONPath, destination, rclone.PriorityNormal)
+	transcribeOutput, err := transcribe(ctx, *prepareResult.OutputPath, params.Language, "")
 	if err != nil {
 		return err
 	}
-	_, err = wfutils.MoveToFolder(ctx, transcribeOutput.SRTPath, destination, rclone.PriorityNormal)
-	if err != nil {
-		return err
+	if transcribeOutput.NoSpeech {
+		logger.Info("No speech found, nothing to deliver")
+		return nil
 	}
-	_, err = wfutils.MoveToFolder(ctx, transcribeOutput.TXTPath, destination, rclone.PriorityNormal)
-	return err
 
+	for _, url := range []string{transcribeOutput.JSONPath, transcribeOutput.SRTPath, transcribeOutput.TXTPath} {
+		if _, err := copyFromS3(ctx, url, destination); err != nil {
+			return err
+		}
+	}
+	return nil
 }
