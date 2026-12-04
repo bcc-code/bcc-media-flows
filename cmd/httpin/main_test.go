@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 )
 
@@ -157,12 +158,31 @@ func Test_TriggerHandler_NeverReturns200WithNullBody(t *testing.T) {
 // recordingClient keeps the input of the workflow it was asked to start.
 type recordingClient struct {
 	client.Client
-	args []any
+	options client.StartWorkflowOptions
+	args    []any
 }
 
-func (c *recordingClient) ExecuteWorkflow(_ context.Context, _ client.StartWorkflowOptions, _ any, args ...any) (client.WorkflowRun, error) {
+func (c *recordingClient) ExecuteWorkflow(_ context.Context, options client.StartWorkflowOptions, _ any, args ...any) (client.WorkflowRun, error) {
+	c.options = options
 	c.args = args
 	return stubRun{}, nil
+}
+
+// Media Brain asks for sheets each time an asset's page opens; a run per asset joins the
+// one already going instead of starting another.
+func Test_TriggerHandler_ScrubSheetsMediaBrain(t *testing.T) {
+	rc := &recordingClient{}
+	withClient(t, rc)
+
+	rec := triggerRequest(t, "ScrubSheetsMediaBrain", "assetID=AS-1")
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Len(t, rc.args, 1)
+	assert.Equal(t, miscworkflows.ScrubSheetsMediaBrainInput{AssetID: "AS-1"}, rc.args[0])
+	assert.Equal(t, "ScrubSheetsMediaBrain-AS-1", rc.options.ID)
+	assert.Equal(t, enumspb.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING, rc.options.WorkflowIDConflictPolicy)
+
+	assert.Equal(t, http.StatusBadRequest, triggerRequest(t, "ScrubSheetsMediaBrain", "").Code)
 }
 
 // destination is optional: without it TranscribeVX starts exactly as before.

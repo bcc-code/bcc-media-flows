@@ -19,6 +19,7 @@ import (
 	"github.com/bcc-code/bcc-media-flows/workflows/export"
 
 	"github.com/gin-gonic/gin"
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 )
 
@@ -91,6 +92,19 @@ func triggerHandler(ctx *gin.Context) {
 			Language:        language,
 			DestinationPath: getParamFromCtx(ctx, "destinationPath"),
 			File:            getParamFromCtx(ctx, "file"),
+		})
+	case "ScrubSheetsMediaBrain":
+		assetID := getParamFromCtx(ctx, "assetID")
+		if assetID == "" {
+			ctx.Status(http.StatusBadRequest)
+			return
+		}
+		// One run per asset at a time: Media Brain asks again when a page opens, and a
+		// second request while the sheets are being made joins the running workflow.
+		workflowOptions.ID = "ScrubSheetsMediaBrain-" + assetID
+		workflowOptions.WorkflowIDConflictPolicy = enumspb.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING
+		res, err = wfClient.ExecuteWorkflow(ctx, workflowOptions, miscworkflows.ScrubSheetsMediaBrain, miscworkflows.ScrubSheetsMediaBrainInput{
+			AssetID: assetID,
 		})
 	case "TranscodePreviewVX":
 		if vxID == "" {
