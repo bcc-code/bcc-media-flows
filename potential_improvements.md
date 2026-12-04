@@ -121,3 +121,9 @@ Found while switching to the new transcriber service (`../transcriber`).
 - Nothing deletes `s3://transcriber-temp/workflows/<run>/` (uploaded audio and transcripts) after a transcription; it relies on a lifecycle rule on the bucket in garage. Check there is one, or add a cleanup step.
 - `S3CopyFile` sends an S3 copy through the rclone server's `garage:` remote, while the `AssetIngestDrive`/`MassiveIngestDrive` paths go through `s3prod:`. S3 locations are spread between `paths` drives and raw s3:// URLs; an S3 drive or type in `paths` could join them up.
 - `paths.Parse` is ambiguous for the S3, Brunstad and LucidLink drives. They all share the Linux and client prefix `/dev/null/`, and `Parse` walks a map, so `p.Linux()` parsed back can come out as any of those drives. Only the rclone form round-trips. Give each drive its own placeholder prefix, or have `Parse` skip `/dev/null/`.
+
+## Scrub sheets (added 2026-12-04)
+
+- Nothing deletes the scrub sheets of older runs. Each `ScrubSheetsMediaBrain` run writes a new `<root>/<assetId>/<runId>/` folder and replaces the version's set in Brain, but the earlier folders stay on disk. Once Brain no longer refers to them they could be removed, for example by a scheduled sweep that asks Brain which copies under the scrub location are still in use.
+- `ffmpeg`'s `fps` filter with its default `round=near` takes the last frame before `(n+0.5)/fps`, not the frame on screen at `n/fps`. For frame sampling at a time (thumbnails, contact sheets), `round=up` is the exact one. Any other code that samples frames with `fps=` should be checked for this half-interval shift.
+- `services/transcode/subtitles_test.go` is not gofmt-formatted.
