@@ -136,7 +136,18 @@ func localPath(baseURI, rel string) (paths.Path, error) {
 	if u.Scheme != "file" {
 		return paths.Path{}, fmt.Errorf("%w: %q", ErrNotLocalPreview, baseURI)
 	}
-	return paths.Parse(path.Join(u.Path, rel))
+	p := path.Join(u.Path, rel)
+	// The drives' prefixes end in a slash: a location at a drive's root is /mnt/isilon/,
+	// and path.Join drops that slash.
+	if rel == "" {
+		p += "/"
+	}
+	parsed, err := paths.Parse(p)
+	if err != nil {
+		// paths.Parse does not say which path; the location's address is what to fix.
+		return paths.Path{}, fmt.Errorf("%q is %s, on no drive this worker knows (/mnt/isilon/, ...): %w", baseURI, p, err)
+	}
+	return parsed, nil
 }
 
 type ImportScrubSheetsToMediaBrainParams struct {

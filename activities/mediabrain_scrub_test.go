@@ -220,3 +220,20 @@ func TestScrubShard(t *testing.T) {
 	assert.Equal(t, []string{"-1", "AS"}, scrubShard("AS-1"))
 	assert.Equal(t, []string{"0X", "00"}, scrubShard("X"))
 }
+
+// A location at a drive's root is that drive, and an address on no drive says which it was.
+func TestLocalPath(t *testing.T) {
+	root, err := localPath("file:///mnt/isilon/", "")
+	require.NoError(t, err)
+	assert.Equal(t, paths.New(paths.IsilonDrive, ""), root)
+
+	scrub, err := localPath("file:///mnt/isilon/mediabrain/scrub/", "")
+	require.NoError(t, err)
+	assert.Equal(t, paths.New(paths.IsilonDrive, "mediabrain/scrub/"), scrub)
+	assert.Equal(t, "mediabrain/scrub/SH/06/AS-1", scrub.Append("SH", "06", "AS-1").Path)
+
+	// Two slashes make "mnt" the host, and the path /isilon/...
+	_, err = localPath("file://mnt/isilon/mediabrain/scrub/", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `"file://mnt/isilon/mediabrain/scrub/" is /isilon/mediabrain/scrub/`)
+}
