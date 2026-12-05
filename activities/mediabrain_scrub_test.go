@@ -22,11 +22,13 @@ const scrubPreviewAsset = `{"data":{"asset":{"id":"AS-1","versions":{"nodes":[
    {"path":"Production/preview/AS-1.mp4","status":"PRESENT","location":{"baseUri":"file:///mnt/isilon/","online":true}}]}}]}]}
 ]}}}}`
 
-// scrubBrain answers AssetPreview with preview and SetScrubSheets with set, and
-// records what SetScrubSheets was sent.
+// scrubBrain answers AssetPreview with preview, StorageLocations with locations (the
+// scrub location SL-7 on the Isilon when empty) and SetScrubSheets with set, and records
+// what SetScrubSheets was sent.
 type scrubBrain struct {
-	preview string
-	set     string
+	preview   string
+	locations string
+	set       string
 
 	sent map[string]any
 }
@@ -48,6 +50,11 @@ func (b *scrubBrain) client(t *testing.T) *mediabrain.Client {
 		switch {
 		case strings.Contains(body.Query, "AssetPreview"):
 			_, _ = w.Write([]byte(b.preview))
+		case strings.Contains(body.Query, "StorageLocations"):
+			if b.locations == "" {
+				b.locations = scrubLocations
+			}
+			_, _ = w.Write([]byte(b.locations))
 		case strings.Contains(body.Query, "SetScrubSheets"):
 			b.sent = body.Variables
 			_, _ = w.Write([]byte(b.set))
@@ -60,11 +67,14 @@ func (b *scrubBrain) client(t *testing.T) *mediabrain.Client {
 	return mediabrain.NewClient(brainConfig{base: srv.URL})
 }
 
+const scrubLocations = `{"data":{"storageLocations":[
+ {"id":"SL-1","baseUri":"file:///mnt/isilon/","online":true},
+ {"id":"SL-7","baseUri":"file:///mnt/isilon/mediabrain/scrub/","online":true}]}}`
+
 var scrubRoot = paths.New(paths.IsilonDrive, "mediabrain/scrub")
 
 func scrubActivities(t *testing.T, brain *scrubBrain) *MediaBrainActivities {
-	root := scrubRoot
-	return &MediaBrainActivities{Client: brain.client(t), ScrubLocationID: "7", ScrubRoot: &root}
+	return &MediaBrainActivities{Client: brain.client(t), ScrubLocationID: "SL-7"}
 }
 
 func assertNonRetryable(t *testing.T, err error, errType string) {
@@ -88,9 +98,11 @@ func TestMediaBrainScrubSource(t *testing.T) {
 
 	assert.Equal(t, "v2", result.VersionID)
 	assert.Equal(t, paths.New(paths.IsilonDrive, "Production/preview/AS-1.mp4"), result.PreviewPath)
+	assert.Equal(t, scrubRoot.Drive, result.ScrubRoot.Drive)
+	assert.Equal(t, "mediabrain/scrub", strings.TrimSuffix(result.ScrubRoot.Path, "/"))
 	assert.Equal(t, paths.IsilonDrive, result.OutputDir.Drive)
-	assert.True(t, strings.HasPrefix(result.OutputDir.Path, "mediabrain/scrub/AS-1/"), result.OutputDir.Path)
-	assert.Greater(t, len(result.OutputDir.Path), len("mediabrain/scrub/AS-1/"), "a folder for the run")
+	assert.True(t, strings.HasPrefix(result.OutputDir.Path, "mediabrain/scrub/-1/AS/AS-1/"), result.OutputDir.Path)
+	assert.Greater(t, len(result.OutputDir.Path), len("mediabrain/scrub/-1/AS/AS-1/"), "a folder for the run")
 }
 
 func TestMediaBrainScrubSource_Refuses(t *testing.T) {
@@ -115,6 +127,18 @@ func TestMediaBrainScrubSource_Refuses(t *testing.T) {
 		{"preview outside the drives", func(t *testing.T) *MediaBrainActivities {
 			return scrubActivities(t, &scrubBrain{preview: strings.ReplaceAll(scrubPreviewAsset, "file:///mnt/isilon/", "file:///srv/other/")})
 		}, "AS-1", "invalid_preview_location"},
+		{"scrub location unknown", func(t *testing.T) *MediaBrainActivities {
+			return scrubActivities(t, &scrubBrain{preview: scrubPreviewAsset, locations: `{"data":{"storageLocations":[]}}`})
+		}, "AS-1", "mediabrain_refused"},
+		{"scrub location offline", func(t *testing.T) *MediaBrainActivities {
+			return scrubActivities(t, &scrubBrain{preview: scrubPreviewAsset, locations: strings.ReplaceAll(scrubLocations, `"online":true}]`, `"online":false}]`)})
+		}, "AS-1", "invalid_scrub_location"},
+		{"scrub location on S3", func(t *testing.T) *MediaBrainActivities {
+			return scrubActivities(t, &scrubBrain{preview: scrubPreviewAsset, locations: strings.ReplaceAll(scrubLocations, "file:///mnt/isilon/mediabrain/scrub/", "s3://bucket/")})
+		}, "AS-1", "invalid_scrub_location"},
+		{"scrub locations refused", func(t *testing.T) *MediaBrainActivities {
+			return scrubActivities(t, &scrubBrain{preview: scrubPreviewAsset, locations: `{"errors":[{"message":"forbidden","extensions":{"code":"FORBIDDEN"}}],"data":null}`})
+		}, "AS-1", "mediabrain_forbidden"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -134,7 +158,7 @@ func runScrubImport(t *testing.T, brain *scrubBrain, sheets ...paths.Path) (*Imp
 	a := scrubActivities(t, brain)
 	env := activityEnv(t)
 	env.RegisterActivity(a.ImportScrubSheetsToMediaBrain)
-	val, err := env.ExecuteActivity(a.ImportScrubSheetsToMediaBrain, ImportScrubSheetsToMediaBrainParams{VersionID: "v2", Sheets: sheets})
+	val, err := env.ExecuteActivity(a.ImportScrubSheetsToMediaBrain, ImportScrubSheetsToMediaBrainParams{VersionID: "v2", ScrubRoot: scrubRoot, Sheets: sheets})
 	if err != nil {
 		return nil, err
 	}
@@ -153,8 +177,8 @@ func TestImportScrubSheetsToMediaBrain(t *testing.T) {
 	assert.Equal(t, map[string]any{
 		"versionId": "v2",
 		"sheets": []any{
-			map[string]any{"locationId": "7", "path": "AS-1/run/coarse.jpg"},
-			map[string]any{"locationId": "7", "path": "AS-1/run/fine-0000.jpg"},
+			map[string]any{"locationId": "SL-7", "path": "AS-1/run/coarse.jpg"},
+			map[string]any{"locationId": "SL-7", "path": "AS-1/run/fine-0000.jpg"},
 		},
 	}, brain.sent)
 	require.Len(t, result.Sheets, 1)
@@ -186,4 +210,13 @@ func TestImportScrubSheetsToMediaBrain_ForbiddenSaysAdmin(t *testing.T) {
 	_, err := runScrubImport(t, brain, scrubRoot.Append("AS-1", "run", "coarse.jpg"))
 	assertNonRetryable(t, err, "mediabrain_forbidden")
 	assert.Contains(t, err.Error(), "must be a Media Brain administrator")
+}
+
+// A ULID ends in random characters: two levels of two of them spread assets evenly,
+// at most 1024 entries a folder. A short id is padded, so it still gets two levels.
+func TestScrubShard(t *testing.T) {
+	assert.Equal(t, []string{"SH", "06"}, scrubShard("AS-01M91KSR11AC9RRNJV69Q006SH"))
+	assert.Equal(t, []string{"SH", "06"}, scrubShard("as-01m91ksr11ac9rrnjv69q006sh"))
+	assert.Equal(t, []string{"-1", "AS"}, scrubShard("AS-1"))
+	assert.Equal(t, []string{"0X", "00"}, scrubShard("X"))
 }

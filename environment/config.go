@@ -144,15 +144,12 @@ type MediaBrain struct {
 	password string
 
 	scrubLocationID string
-	scrubRoot       string
 }
 
-// ScrubLocationID is the Brain storage location that scrub sheets are written to.
+// ScrubLocationID is the Brain storage location that scrub sheets are written to, in
+// the folder its file:// base URI names. Not a Vidispine storage: Vidispine would
+// import the sheets.
 func (m MediaBrain) ScrubLocationID() string { return m.scrubLocationID }
-
-// ScrubRoot is the folder, as a /mnt path Flows can parse, that the scrub location's
-// file:// base URI points at. Not a Vidispine storage: Vidispine would import the sheets.
-func (m MediaBrain) ScrubRoot() string { return m.scrubRoot }
 
 func (m MediaBrain) BaseURL() string {
 	if m.baseURL != "" {
@@ -386,7 +383,6 @@ func Load() *Config {
 			password: os.Getenv("MEDIABRAIN_PASSWORD"),
 
 			scrubLocationID: os.Getenv("MEDIABRAIN_SCRUB_LOCATION_ID"),
-			scrubRoot:       os.Getenv("MEDIABRAIN_SCRUB_ROOT"),
 		},
 
 		ClickUp: ClickUp{

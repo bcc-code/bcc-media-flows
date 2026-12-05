@@ -212,3 +212,32 @@ func (c *Client) SetScrubSheets(ctx context.Context, versionID string, sheets []
 	}
 	return out.SetScrubSheets, nil
 }
+
+var ErrNoStorageLocation = errors.New("media brain: no such storage location")
+
+// StorageLocation is a Brain storage location: where copies of files lie.
+type StorageLocation struct {
+	ID string `json:"id"`
+	// BaseURI is where its files are, such as file:///mnt/isilon/mediabrain/scrub/.
+	BaseURI string `json:"baseUri"`
+	Online  bool   `json:"online"`
+}
+
+const storageLocationsQuery = `query StorageLocations { storageLocations { id baseUri online } }`
+
+// StorageLocation looks up one storage location by id. Brain lists them to
+// administrators only, as it registers files for them only.
+func (c *Client) StorageLocation(ctx context.Context, id string) (*StorageLocation, error) {
+	var out struct {
+		StorageLocations []StorageLocation `json:"storageLocations"`
+	}
+	if err := c.do(ctx, storageLocationsQuery, map[string]any{}, &out); err != nil {
+		return nil, fmt.Errorf("finding storage location %s: %w", id, err)
+	}
+	for _, l := range out.StorageLocations {
+		if l.ID == id {
+			return &l, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %s", ErrNoStorageLocation, id)
+}

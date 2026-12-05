@@ -29,7 +29,6 @@ import (
 
 	"github.com/bcc-code/bcc-media-flows/activities"
 	"github.com/bcc-code/bcc-media-flows/environment"
-	"github.com/bcc-code/bcc-media-flows/paths"
 	"github.com/teamwork/reload"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/interceptor"
@@ -176,14 +175,6 @@ func buildClients(cfg *environment.Config) {
 
 	activities.MediaBrain.Client = mediabrain.NewClient(cfg.MediaBrain)
 	activities.MediaBrain.ScrubLocationID = cfg.MediaBrain.ScrubLocationID()
-	if root := cfg.MediaBrain.ScrubRoot(); root != "" {
-		scrubRoot, err := paths.Parse(root)
-		if err != nil {
-			log.Printf("Error parsing MEDIABRAIN_SCRUB_ROOT %q: %v", root, err)
-		} else {
-			activities.MediaBrain.ScrubRoot = &scrubRoot
-		}
-	}
 
 	activities.Directus = &activities.DirectusActivities{
 		Client:         directus.NewClient(cfg.Directus),

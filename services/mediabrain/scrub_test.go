@@ -113,3 +113,27 @@ func TestSetScrubSheets_Refused(t *testing.T) {
 	_, err = c.SetScrubSheets(context.Background(), "v3", []ScrubSheetInput{{LocationID: "7", Path: "a.jpg"}})
 	assert.ErrorIs(t, err, ErrForbidden)
 }
+
+func TestStorageLocation(t *testing.T) {
+	c, rec := server(t, func(w http.ResponseWriter) {
+		_, _ = w.Write([]byte(`{"data":{"storageLocations":[
+		 {"id":"SL-1","baseUri":"file:///mnt/isilon/","online":true},
+		 {"id":"SL-2","baseUri":"file:///mnt/isilon/mediabrain/scrub/","online":false}]}}`))
+	})
+
+	loc, err := c.StorageLocation(context.Background(), "SL-2")
+	require.NoError(t, err)
+	assert.Contains(t, rec.query, "StorageLocations")
+	assert.Equal(t, &StorageLocation{ID: "SL-2", BaseURI: "file:///mnt/isilon/mediabrain/scrub/", Online: false}, loc)
+
+	_, err = c.StorageLocation(context.Background(), "SL-9")
+	assert.ErrorIs(t, err, ErrNoStorageLocation)
+}
+
+func TestStorageLocation_Refused(t *testing.T) {
+	c, _ := server(t, func(w http.ResponseWriter) {
+		_, _ = w.Write([]byte(`{"errors":[{"message":"forbidden","extensions":{"code":"FORBIDDEN"}}],"data":null}`))
+	})
+	_, err := c.StorageLocation(context.Background(), "SL-1")
+	assert.ErrorIs(t, err, ErrForbidden)
+}

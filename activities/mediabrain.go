@@ -19,10 +19,9 @@ import (
 type MediaBrainActivities struct {
 	Client *mediabrain.Client
 
-	// ScrubLocationID is the Brain storage location whose base URI is ScrubRoot.
-	// Scrub sheets are written below ScrubRoot and registered at this location.
+	// ScrubLocationID is the Brain storage location scrub sheets are written to, below
+	// its base URI, and registered at.
 	ScrubLocationID string
-	ScrubRoot       *paths.Path
 }
 
 // MediaBrain gets its client at boot, from the configuration.
@@ -202,6 +201,7 @@ func nonRetryableMediaBrainError(err error) error {
 		mediabrain.ErrInvalidInput,
 		mediabrain.ErrNoPreview,
 		mediabrain.ErrNoPreviewCopy,
+		mediabrain.ErrNoStorageLocation,
 	} {
 		if errors.Is(err, permanent) {
 			return temporal.NewNonRetryableApplicationError(err.Error(), "mediabrain_refused", err)

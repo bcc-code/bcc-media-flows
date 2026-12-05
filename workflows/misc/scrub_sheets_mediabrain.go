@@ -56,6 +56,7 @@ func ScrubSheetsMediaBrain(ctx workflow.Context, params ScrubSheetsMediaBrainInp
 
 	imported, err := wfutils.Execute(ctx, activities.MediaBrain.ImportScrubSheetsToMediaBrain, activities.ImportScrubSheetsToMediaBrainParams{
 		VersionID: source.VersionID,
+		ScrubRoot: source.ScrubRoot,
 		Sheets:    sheets,
 	}).Result(ctx)
 	if err != nil {

@@ -17,13 +17,14 @@ import (
 
 var (
 	scrubTestPreview = paths.MustParse("/mnt/isilon/Production/preview/AS-1.mp4")
-	scrubTestOutput  = paths.MustParse("/mnt/isilon/mediabrain/scrub/AS-1/run")
+	scrubTestRoot    = paths.MustParse("/mnt/isilon/mediabrain/scrub")
+	scrubTestOutput  = scrubTestRoot.Append("AS-1", "run")
 )
 
 func mockScrubSource(env *testsuite.TestWorkflowEnvironment) {
 	env.OnActivity(activities.MediaBrain.MediaBrainScrubSource, mock.Anything,
 		activities.MediaBrainScrubSourceParams{AssetID: "AS-1"}).
-		Return(&activities.MediaBrainScrubSourceResult{VersionID: "v2", PreviewPath: scrubTestPreview, OutputDir: scrubTestOutput}, nil)
+		Return(&activities.MediaBrainScrubSourceResult{VersionID: "v2", PreviewPath: scrubTestPreview, ScrubRoot: scrubTestRoot, OutputDir: scrubTestOutput}, nil)
 	env.OnActivity(activities.Video.CreateScrubSheets, mock.Anything,
 		activities.CreateScrubSheetsParams{Input: scrubTestPreview, OutputDir: scrubTestOutput}).
 		Return(&activities.CreateScrubSheetsResult{Sheets: []activities.ScrubSheetFile{
@@ -39,7 +40,7 @@ func TestScrubSheetsMediaBrain_ImportsEverySheetInOneCall(t *testing.T) {
 	mockScrubSource(env)
 
 	env.OnActivity(activities.MediaBrain.ImportScrubSheetsToMediaBrain, mock.Anything,
-		activities.ImportScrubSheetsToMediaBrainParams{VersionID: "v2", Sheets: []paths.Path{
+		activities.ImportScrubSheetsToMediaBrainParams{VersionID: "v2", ScrubRoot: scrubTestRoot, Sheets: []paths.Path{
 			scrubTestOutput.Append("coarse.jpg"),
 			scrubTestOutput.Append("fine-0000.jpg"),
 			scrubTestOutput.Append("fine-0001.jpg"),
