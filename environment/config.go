@@ -106,6 +106,24 @@ func (q QScan) ErrorEmails() []string {
 	return emails
 }
 
+// LiveIngest holds the settings of the LIVE-INGEST workflow.
+type LiveIngest struct {
+	demuxCheckEmails string
+}
+
+// DemuxCheckEmails is who gets the demux check report of each live recording,
+// from LIVE_INGEST_DEMUX_CHECK_EMAILS (comma separated). With none set, the
+// report is written next to the recording instead.
+func (l LiveIngest) DemuxCheckEmails() []string {
+	var emails []string
+	for _, e := range strings.Split(l.demuxCheckEmails, ",") {
+		if e = strings.TrimSpace(e); e != "" {
+			emails = append(emails, e)
+		}
+	}
+	return emails
+}
+
 type Directus struct {
 	baseURL        string
 	apiKey         string
@@ -279,6 +297,7 @@ type Config struct {
 	Cantemo      Cantemo
 	Subtrans     Subtrans
 	QScan        QScan
+	LiveIngest   LiveIngest
 	Directus     Directus
 	MediaBrain   MediaBrain
 	ClickUp      ClickUp
@@ -347,6 +366,10 @@ func Load() *Config {
 			templateName: os.Getenv("QSCAN_TEMPLATE_NAME"),
 			errorEmails:  os.Getenv("QSCAN_ERROR_EMAILS"),
 			reportEmails: os.Getenv("QSCAN_REPORT_EMAILS"),
+		},
+
+		LiveIngest: LiveIngest{
+			demuxCheckEmails: os.Getenv("LIVE_INGEST_DEMUX_CHECK_EMAILS"),
 		},
 
 		Directus: Directus{

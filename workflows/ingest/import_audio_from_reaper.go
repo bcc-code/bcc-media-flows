@@ -129,6 +129,21 @@ type ImportAudioFileFromReaperParams struct {
 	OutputPath paths.Path
 }
 
+// reaperTrackLanguage reads the track number from a Reaper file name, which
+// looks like "22-240122_1526.wav", and returns the language recorded on that
+// track. ok is false when the track has no language.
+func reaperTrackLanguage(fileName string) (track int, lang languages.Language, ok bool, err error) {
+	track, err = strconv.Atoi(strings.Split(fileName, "-")[0])
+	if err != nil {
+		return 0, languages.Language{}, false, fmt.Errorf("reaper file %q has no track number: %w", fileName, err)
+	}
+	lang, ok = languages.LanguagesByReaper[track]
+	if lang.ISO6391 == "" {
+		ok = false
+	}
+	return track, lang, ok, nil
+}
+
 func ImportAudioFileFromReaper(ctx workflow.Context, params ImportAudioFileFromReaperParams) error {
 	logger := workflow.GetLogger(ctx)
 	logger.Info("Starting import of audio file from Reaper")
@@ -158,6 +173,20 @@ func doImportAudioFileFromReaper(ctx workflow.Context, params ImportAudioFileFro
 		return fmt.Errorf("file %s is reported not OK by the system", inputFile)
 	}
 
+	reaperTrackNumber, lang, ok, err := reaperTrackLanguage(inputFile.Base())
+	if err != nil {
+		return err
+	}
+
+	// A track with no language is not one we import. Without this every such
+	// track would be written to the same "<base>-.wav" and all but the first
+	// would be refused by Vidispine. doIncremental already leaves these out and
+	// reports them once, so this only logs.
+	if !ok {
+		workflow.GetLogger(ctx).Warn("Reaper track has no language, skipping", "track", reaperTrackNumber, "file", inputFile.Base())
+		return nil
+	}
+
 	tempFolder, _ := wfutils.GetWorkflowTempFolder(ctx)
 	tempFile := tempFolder.Append(inputFile.Base())
 	err = wfutils.CopyFile(ctx, inputFile, tempFile)
@@ -173,15 +202,8 @@ func doImportAudioFileFromReaper(ctx workflow.Context, params ImportAudioFileFro
 		return err
 	}
 
-	// ReaperTrack-DATE_TIME.wav
-	// 22-240122_1526.wav
-	reaperTrackNumber, err := strconv.Atoi(strings.Split(tempFile.Base(), "-")[0])
-	if err != nil {
-		return err
-	}
-
 	if isSilent {
-		wfutils.SendTelegramText(ctx, telegram.ChatOther, fmt.Sprintf("🟧 File %s is silent, skipping", languages.LanguagesByReaper[reaperTrackNumber].LanguageName))
+		wfutils.SendTelegramText(ctx, telegram.ChatOther, fmt.Sprintf("🟧 File %s is silent, skipping", lang.LanguageName))
 
 		// This is not a fail, so we should not send an error
 		return nil
@@ -196,8 +218,6 @@ func doImportAudioFileFromReaper(ctx workflow.Context, params ImportAudioFileFro
 	if err != nil {
 		return err
 	}
-
-	lang := languages.LanguagesByReaper[reaperTrackNumber]
 
 	// Generate a filename with the language code
 	outPath := outputFolder.Append(fmt.Sprintf("%s-%s.wav", params.BaseName, strings.ToUpper(lang.ISO6391)))

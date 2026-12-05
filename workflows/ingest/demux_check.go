@@ -1,10 +1,14 @@
 package ingestworkflows
 
 import (
+	"fmt"
+
+	"github.com/bcc-code/bcc-media-flows/environment"
 	"github.com/bcc-code/bcc-media-flows/paths"
 	"github.com/bcc-code/bcc-media-flows/services/telegram"
 	wfutils "github.com/bcc-code/bcc-media-flows/utils/workflows"
 	miscworkflows "github.com/bcc-code/bcc-media-flows/workflows/misc"
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/workflow"
 )
 
@@ -37,4 +41,43 @@ func demuxCheckBeforeImport(ctx workflow.Context, files []paths.Path, recipients
 	}
 
 	logger.Info("Demux check before import finished", "outcome", result.Outcome, "files", len(files), "mailed", result.Mailed)
+}
+
+// liveDemuxCheckRecipients reads LIVE_INGEST_DEMUX_CHECK_EMAILS through a side
+// effect, so a config change does not break replay.
+func liveDemuxCheckRecipients(ctx workflow.Context) ([]string, error) {
+	var recipients []string
+	err := workflow.SideEffect(ctx, func(workflow.Context) any {
+		return environment.Get().LiveIngest.DemuxCheckEmails()
+	}).Get(&recipients)
+	return recipients, err
+}
+
+// startLiveDemuxCheck starts a check of the finished live recording as an
+// independent workflow and mails its report to LIVE_INGEST_DEMUX_CHECK_EMAILS.
+// The ingest waits only for the check to start: the read takes a pass over the
+// whole file, and nothing in the ingest depends on it. The check is abandoned
+// rather than cancelled when the ingest ends, so it finishes on its own.
+func startLiveDemuxCheck(ctx workflow.Context, file paths.Path, videoVXID string) {
+	logger := workflow.GetLogger(ctx)
+
+	recipients, err := liveDemuxCheckRecipients(ctx)
+	if err != nil {
+		logger.Error("Failed to read the demux check recipients", "error", err)
+	}
+
+	childCtx := wfutils.WithChildSearchAttributes(ctx, videoVXID)
+	options := workflow.GetChildWorkflowOptions(childCtx)
+	options.ParentClosePolicy = enumspb.PARENT_CLOSE_POLICY_ABANDON
+	childCtx = workflow.WithChildOptions(childCtx, options)
+
+	err = workflow.ExecuteChildWorkflow(childCtx, miscworkflows.DemuxCheck, miscworkflows.DemuxCheckInput{
+		Files:      []paths.Path{file},
+		Recipients: recipients,
+	}).GetChildWorkflowExecution().Get(ctx, nil)
+	if err != nil {
+		logger.Error("Live ingest demux check did not start", "file", file.Base(), "error", err)
+		wfutils.SendTelegramText(ctx, telegram.ChatOther,
+			fmt.Sprintf("🟧 Demux check of %s could not start\n\n```%s```", file.Base(), truncateForTelegram(err.Error())))
+	}
 }

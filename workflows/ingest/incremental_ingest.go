@@ -1,10 +1,10 @@
 package ingestworkflows
 
 import (
-	"errors"
 	"fmt"
 	"github.com/bcc-code/bcc-media-flows/services/vidispine/vsapi"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -65,7 +65,7 @@ func Incremental(ctx workflow.Context, params IncrementalParams) error {
 
 	err := doIncremental(ctx, params)
 	if err != nil {
-		wfutils.SendTelegramText(ctx, telegram.ChatOther, fmt.Sprintf("🟥 Incremental ingest failed\n\n```%s```", err.Error()))
+		wfutils.SendTelegramText(ctx, telegram.ChatOther, fmt.Sprintf("🟥 Incremental ingest failed\n\n```%s```", truncateForTelegram(err.Error())))
 		return err
 	}
 	return nil
@@ -113,6 +113,8 @@ func doIncremental(ctx workflow.Context, params IncrementalParams) error {
 
 	copyUntilTransferred(ctx, in, rawPath, signalChan, expectedFilename)
 
+	startLiveDemuxCheck(ctx, rawPath, videoVXID)
+
 	wfutils.SendTelegramText(ctx, telegram.ChatOther, fmt.Sprintf("🟦 Video ingest ended: https://vault.bcc.media/item/%s\n\nImporting reaper files.", videoVXID))
 
 	waitForPreviewToCatchUp(ctx, rawPath, previewPath)
@@ -137,9 +139,7 @@ func doIncremental(ctx workflow.Context, params IncrementalParams) error {
 
 	// Wait for all reaper files to be imported
 	var importAudioFuture []workflow.ChildWorkflowFuture
-	for _, file := range reaperResult.Files {
-		fileSplit := strings.Split(file, "\\")
-		filePath := "/mnt/filecatalyst/wavetemp/" + fileSplit[len(fileSplit)-1]
+	for _, filePath := range reaperFilesToImport(ctx, reaperResult.Files) {
 		f := workflow.ExecuteChildWorkflow(ctx, ImportAudioFileFromReaper, ImportAudioFileFromReaperParams{
 			Path:       filePath,
 			VideoVXID:  videoVXID,
@@ -174,31 +174,94 @@ func doIncremental(ctx workflow.Context, params IncrementalParams) error {
 		AssetID: videoVXID,
 	}).Wait(ctx)
 
-	var errs []error
-	for _, f := range importAudioFuture {
-		err = f.Get(ctx, nil)
-		if err != nil {
-			errs = append(errs, err)
-		}
-	}
+	// The video is in by now. A failed audio track or transcription is reported
+	// and left for an operator; it does not fail the ingest.
+	awaitAudioImports(ctx, videoVXID, importAudioFuture)
 
 	if len(importAudioFuture) > 0 {
-		wfutils.SendTelegramText(ctx, telegram.ChatOther, "🟩 Audio import finished")
 		syncAudioToVideo(ctx, videoVXID)
 	}
 
 	err = transcribeFuture.Get(ctx, nil)
 	if err != nil {
-		errs = append(errs, err)
-	}
-
-	if len(errs) > 0 {
-		return fmt.Errorf("failed to import one or more audio files: %w", errors.Join(errs...))
+		workflow.GetLogger(ctx).Warn("Transcription failed", "vxid", videoVXID, "error", err)
+		wfutils.SendTelegramText(ctx, telegram.ChatOther,
+			fmt.Sprintf("🟧 Transcription failed for https://vault.bcc.media/item/%s\n\n```%s```", videoVXID, truncateForTelegram(err.Error())))
 	}
 
 	_ = fixDurationFuture.Get(ctx, nil)
 
 	return nil
+}
+
+// telegramErrorLimit caps an error quoted in a Telegram message. Telegram
+// refuses messages over 4096 characters, and a refused message is a lost one.
+const telegramErrorLimit = 1000
+
+func truncateForTelegram(s string) string {
+	r := []rune(s)
+	if len(r) <= telegramErrorLimit {
+		return s
+	}
+	return string(r[:telegramErrorLimit]) + "…"
+}
+
+// reaperFilesToImport turns the Reaper session's file list into the paths to
+// import, leaving out tracks that have no language. Those are reported in one
+// message rather than one per track.
+func reaperFilesToImport(ctx workflow.Context, reaperFiles []string) []string {
+	var toImport []string
+	var skipped []string
+	for _, file := range reaperFiles {
+		fileSplit := strings.Split(file, "\\")
+		name := fileSplit[len(fileSplit)-1]
+
+		track, _, ok, err := reaperTrackLanguage(name)
+		if err == nil && !ok {
+			skipped = append(skipped, strconv.Itoa(track))
+			continue
+		}
+		// A name without a track number is passed on, so the import reports it.
+		toImport = append(toImport, "/mnt/filecatalyst/wavetemp/"+name)
+	}
+
+	if len(skipped) > 0 {
+		wfutils.SendTelegramText(ctx, telegram.ChatOther,
+			fmt.Sprintf("🟧 Skipping %d Reaper tracks with no language: %s", len(skipped), strings.Join(skipped, ", ")))
+	}
+	return toImport
+}
+
+// awaitAudioImports waits for every audio import and reports the outcome in
+// one message. Failures are warnings: the video ingest has succeeded, and the
+// tracks that did import are usable.
+func awaitAudioImports(ctx workflow.Context, videoVXID string, futures []workflow.ChildWorkflowFuture) {
+	if len(futures) == 0 {
+		return
+	}
+
+	logger := workflow.GetLogger(ctx)
+	var firstErr error
+	failed := 0
+	for _, f := range futures {
+		err := f.Get(ctx, nil)
+		if err != nil {
+			logger.Warn("Audio import failed", "vxid", videoVXID, "error", err)
+			failed++
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+
+	if failed == 0 {
+		wfutils.SendTelegramText(ctx, telegram.ChatOther, "🟩 Audio import finished")
+		return
+	}
+
+	wfutils.SendTelegramText(ctx, telegram.ChatOther,
+		fmt.Sprintf("🟧 Audio import finished, %d of %d tracks failed for https://vault.bcc.media/item/%s\n\nFirst error:\n```%s```",
+			failed, len(futures), videoVXID, truncateForTelegram(firstErr.Error())))
 }
 
 // syncAudioToVideo lines the reaper audio up with the video. Every failure here is

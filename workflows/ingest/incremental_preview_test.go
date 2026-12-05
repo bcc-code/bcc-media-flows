@@ -64,6 +64,8 @@ func newIncrementalEnv(t *testing.T) *testsuite.TestWorkflowEnvironment {
 	env.OnWorkflow(miscworkflows.FixDurationVX, mock.Anything, mock.Anything).Return(nil).Maybe()
 	env.OnWorkflow(ImportAudioFileFromReaper, mock.Anything, mock.Anything).Return(nil).Maybe()
 	env.OnWorkflow(IngestSyncFix, mock.Anything, mock.Anything).Return(nil).Maybe()
+	env.OnWorkflow(miscworkflows.DemuxCheck, mock.Anything, mock.Anything).
+		Return(&miscworkflows.DemuxCheckResult{Outcome: "PASSED"}, nil).Maybe()
 
 	// Ends the copy loop on the first pass.
 	env.RegisterDelayedCallback(func() {
