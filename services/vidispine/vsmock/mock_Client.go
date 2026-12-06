@@ -144,6 +144,20 @@ func (mr *MockClientMockRecorder) DeleteItems(ctx, itemVXIDs, deleteFiles any) *
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteItems", reflect.TypeOf((*MockClient)(nil).DeleteItems), ctx, itemVXIDs, deleteFiles)
 }
 
+// DeleteRelation mocks base method.
+func (m *MockClient) DeleteRelation(relationID string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteRelation", relationID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteRelation indicates an expected call of DeleteRelation.
+func (mr *MockClientMockRecorder) DeleteRelation(relationID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteRelation", reflect.TypeOf((*MockClient)(nil).DeleteRelation), relationID)
+}
+
 // DeleteShape mocks base method.
 func (m *MockClient) DeleteShape(assetID, shapeID string) error {
 	m.ctrl.T.Helper()

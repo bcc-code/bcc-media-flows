@@ -82,7 +82,9 @@ var (
 
 // GetRelatedAudioPaths returns all related audio paths for a given VXID
 // Must be separate files.
-func GetRelatedAudioPaths(client Client, vxID string) (map[string]string, error) {
+// GetRelatedAudioVXIDs returns the audio items linked to vxID through the per-language
+// related-audio fields, keyed by ISO 639-1 code.
+func GetRelatedAudioVXIDs(client Client, vxID string) (map[string]string, error) {
 	clipMeta, err := client.GetMetadata(vxID)
 	if err != nil {
 		return nil, err
@@ -99,7 +101,19 @@ func GetRelatedAudioPaths(client Client, vxID string) (map[string]string, error)
 		if relatedAudioVXID == "" {
 			continue
 		}
+		result[lang.ISO6391] = relatedAudioVXID
+	}
+	return result, nil
+}
 
+func GetRelatedAudioPaths(client Client, vxID string) (map[string]string, error) {
+	audioVXIDs, err := GetRelatedAudioVXIDs(client, vxID)
+	if err != nil {
+		return nil, err
+	}
+
+	var result = map[string]string{}
+	for lang, relatedAudioVXID := range audioVXIDs {
 		shapes, err := client.GetShapes(relatedAudioVXID)
 		if err != nil {
 			return nil, err
@@ -109,7 +123,7 @@ func GetRelatedAudioPaths(client Client, vxID string) (map[string]string, error)
 		if shape == nil {
 			continue
 		}
-		result[lang.ISO6391] = shape.GetPath()
+		result[lang] = shape.GetPath()
 	}
 	return result, nil
 }

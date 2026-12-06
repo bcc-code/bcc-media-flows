@@ -57,6 +57,7 @@ var WorkerWorkflows = []any{
 	ingestworkflows.ImportAudioFileFromReaper,
 	ingestworkflows.ExtractAudioFromMU1MU2,
 	ingestworkflows.IngestSyncFix,
+	ingestworkflows.RelinkAudio,
 	ingestworkflows.Multitrack,
 	ingestworkflows.ImportSubtitles,
 	miscworkflows.NormalizeAudioLevelWorkflow,

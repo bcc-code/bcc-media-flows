@@ -56,3 +56,11 @@ func (a Activities) GetRelatedAudioFiles(ctx context.Context, vxID string) (map[
 	}
 	return result, nil
 }
+
+// GetRelatedAudioVXIDs returns the audio items linked to vxID, keyed by ISO 639-1 code.
+func (a Activities) GetRelatedAudioVXIDs(ctx context.Context, vxID string) (map[string]string, error) {
+	log := activity.GetLogger(ctx)
+	log.Info("Starting GetRelatedAudioVXIDs", "vxid", vxID)
+
+	return vidispine.GetRelatedAudioVXIDs(a.Client, vxID)
+}

@@ -16,6 +16,7 @@ type Client interface {
 	CreateThumbnails(assetID string, width, height int) (string, error)
 
 	DeleteItems(ctx context.Context, itemVXIDs []string, deleteFiles bool) error
+	DeleteRelation(relationID string) error
 	DeleteShape(assetID, shapeID string) error
 
 	FindJob(itemID string, jobType string) (*vsapi.JobDocument, error)

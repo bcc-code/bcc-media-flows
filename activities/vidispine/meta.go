@@ -9,7 +9,9 @@ import (
 	"github.com/bcc-code/bcc-media-flows/paths"
 	"github.com/bcc-code/bcc-media-flows/services/vidispine/vsapi"
 	"github.com/bcc-code/bcc-media-flows/services/vidispine/vscommon"
+	"github.com/samber/lo"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
 )
 
 type VXOnlyParam struct {
@@ -239,4 +241,40 @@ func (a Activities) GetShapes(ctx context.Context, params VXOnlyParam) (*vsapi.S
 	log.Info("Starting GetShapes")
 
 	return a.Client.GetShapes(params.VXID)
+}
+
+type RemoveRelationParams struct {
+	VXID      string
+	OtherVXID string
+}
+
+// RemoveRelation deletes every relation between VXID and OtherVXID, in either direction.
+// It returns how many it deleted; none is not an error, so a retry after a partial
+// success finishes cleanly.
+func (a Activities) RemoveRelation(ctx context.Context, params RemoveRelationParams) (int, error) {
+	log := activity.GetLogger(ctx)
+	log.Info("Starting RemoveRelation", "vxid", params.VXID, "other", params.OtherVXID)
+
+	relations, err := a.Client.GetRelations(params.VXID)
+	if err != nil {
+		return 0, fmt.Errorf("getting relations of %s: %w", params.VXID, err)
+	}
+
+	removed := 0
+	for _, r := range relations {
+		ends := []string{r.Direction.Source, r.Direction.Target}
+		if !lo.Contains(ends, params.OtherVXID) || !lo.Contains(ends, params.VXID) {
+			continue
+		}
+		if r.ID == "" {
+			return removed, temporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("relation between %s and %s has no id", params.VXID, params.OtherVXID), "RelationWithoutID", nil)
+		}
+		if err := a.Client.DeleteRelation(r.ID); err != nil {
+			return removed, fmt.Errorf("deleting relation %s: %w", r.ID, err)
+		}
+		removed++
+	}
+
+	return removed, nil
 }

@@ -127,3 +127,8 @@ Found while switching to the new transcriber service (`../transcriber`).
 - Nothing deletes the scrub sheets of older runs. Each `ScrubSheetsMediaBrain` run writes a new `<root>/<assetId>/<runId>/` folder and replaces the version's set in Brain, but the earlier folders stay on disk. Once Brain no longer refers to them they could be removed, for example by a scheduled sweep that asks Brain which copies under the scrub location are still in use.
 - `ffmpeg`'s `fps` filter with its default `round=near` takes the last frame before `(n+0.5)/fps`, not the frame on screen at `n/fps`. For frame sampling at a time (thumbnails, contact sheets), `round=up` is the exact one. Any other code that samples frames with `fps=` should be checked for this half-interval shift.
 - `services/transcode/subtitles_test.go` is not gofmt-formatted.
+
+## Audio relations (added 2026-12-06)
+
+- The `UpdateAssetRelations` activity (`activities/vidispine/meta.go`) indexes `title[len(title)-4]` without checking the length. A related item whose title is shorter than 4 characters after the extension is dropped (for example "ab.wav") panics the activity.
+- Relations are added through Cantemo (`cantemo.Client.AddRelation`) but read and, since `RelinkAudio`, deleted through Vidispine. If Portal keeps its own copy of relations, a Vidispine delete may not show up in the Portal UI right away. If it doesn't, move to a Cantemo delete endpoint.

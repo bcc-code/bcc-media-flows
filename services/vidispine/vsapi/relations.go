@@ -33,3 +33,11 @@ func (c *Client) GetRelations(assetID string) ([]Relation, error) {
 
 	return resp.Result().(*RelationResult).Relations, nil
 }
+
+// DeleteRelation removes a relation by its ID. A relation that is already gone answers
+// 404, which is the state we wanted, so that is not an error.
+func (c *Client) DeleteRelation(relationID string) error {
+	url := c.baseURL + "/relation/" + relationID
+	_, err := tolerating404(c.restyClient.R()).Delete(url)
+	return err
+}
