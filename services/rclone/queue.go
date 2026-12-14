@@ -54,7 +54,9 @@ func removeFromTransferQueue(priority Priority, ch chan bool) {
 func StartFileTransferQueue() {
 	for {
 		checkFileTransferQueue()
-		time.Sleep(time.Second * 5)
+		// Often: small files finish within a second, and a slot left free until the next
+		// check is a copy that waits
+		time.Sleep(time.Second)
 	}
 }
 
