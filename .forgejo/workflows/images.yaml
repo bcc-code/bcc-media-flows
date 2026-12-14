@@ -1,0 +1,38 @@
+# Runs on git.bcc.media with Forgejo Actions. Builds the Docker images and
+# pushes them to registry.lan.bcc.media as
+# bcc-media/flows/<image>:<commit sha> and :latest.
+# Uses the global variables REGISTRY_USER and REGISTRY_TOKEN.
+name: images
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - VERSION
+  workflow_dispatch:
+
+jobs:
+  image:
+    runs-on: docker
+    container: docker:27-cli
+    strategy:
+      matrix:
+        include:
+          - { image: temporal-worker, dockerfile: worker.Dockerfile }
+          - { image: temporal-httpin, dockerfile: httpin.Dockerfile }
+          - { image: temporal-triggerui, dockerfile: trigger_ui.Dockerfile }
+          - { image: temporal-transcode-worker, dockerfile: transcode-worker.Dockerfile }
+    steps:
+      - name: Build and push ${{ matrix.image }}
+        env:
+          TOKEN: ${{ github.token }}
+          REGISTRY_USER: ${{ vars.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ vars.REGISTRY_TOKEN }}
+        run: |
+          apk add --no-cache git
+          git clone -q "https://x:${TOKEN}@git.bcc.media/${GITHUB_REPOSITORY}.git" src
+          cd src && git checkout -q "$GITHUB_SHA"
+          IMAGE="registry.lan.bcc.media/$(echo "$GITHUB_REPOSITORY" | tr A-Z a-z)/${{ matrix.image }}"
+          docker build --file "${{ matrix.dockerfile }}" -t "$IMAGE:${GITHUB_SHA}" -t "$IMAGE:latest" .
+          echo "$REGISTRY_TOKEN" | docker login registry.lan.bcc.media -u "$REGISTRY_USER" --password-stdin
+          docker push "$IMAGE:${GITHUB_SHA}"
+          docker push "$IMAGE:latest"

@@ -2,6 +2,7 @@
 # `COPY . .`, so anything not listed here ends up in the build stage.
 .git
 .github
+.forgejo
 .claude
 .idea
 .vscode
