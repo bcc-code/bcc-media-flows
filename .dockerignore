@@ -3,6 +3,7 @@
 .git
 .github
 .forgejo
+deploy
 .claude
 .idea
 .vscode

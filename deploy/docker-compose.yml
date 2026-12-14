@@ -1,0 +1,76 @@
+# Temporal workers for Dokploy (Docker Stack mode, on the dokploy swarm).
+#
+#   worker: QUEUE=worker     workflows and general activities, 3 replicas
+#   video:  QUEUE=transcode  ffmpeg video activities,           3 replicas
+#   audio:  QUEUE=audio      ffmpeg audio activities,           3 replicas
+#
+# Images come from .forgejo/workflows/images.yaml. video and audio use the
+# transcode image: it carries the ffmpeg build with libfdk_aac, which the
+# audio worker checks for at startup. The images are built without a
+# version, so the workers do not update themselves from GitHub releases;
+# a new image and a redeploy update them.
+#
+# Configuration (Temporal, Vidispine, Cantemo, rclone, …: see env.example and
+# environment/required.go) goes in Dokploy's Environment tab, which Dokploy
+# writes to .env next to this file. QUEUE, IDENTITY and ACTIVITY_COUNT are set
+# here per service and override .env.
+#
+# Paths: the code maps drives to the fixed Linux paths /mnt/isilon and
+# /mnt/temp (paths/paths.go), which every dokploy node mounts over NFS
+# (infra: group_vars/dokploy_cluster.yml), so they are bound in at the same
+# place.
+
+x-worker: &worker
+  env_file: .env
+  volumes:
+    - /mnt/isilon:/mnt/isilon
+    - /mnt/temp:/mnt/temp
+  # A worker that is stopped mid-activity has it retried elsewhere by
+  # Temporal; this gives short activities a chance to finish first.
+  stop_grace_period: 1m
+  networks: [default]
+
+x-deploy: &deploy
+  replicas: 3
+  restart_policy:
+    condition: any
+    delay: 10s
+  update_config:
+    parallelism: 1
+    # stop-first: with one replica per node there is no free node to start
+    # a new task on first, so each node's worker is replaced in turn.
+    order: stop-first
+    failure_action: rollback
+  placement:
+    max_replicas_per_node: 1
+
+services:
+  worker:
+    <<: *worker
+    image: registry.lan.bcc.media/bcc-media/flows/temporal-worker:latest
+    environment:
+      QUEUE: worker
+      IDENTITY: "worker-{{.Task.Slot}}@{{.Node.Hostname}}"
+    deploy: *deploy
+
+  video:
+    <<: *worker
+    image: registry.lan.bcc.media/bcc-media/flows/temporal-transcode-worker:latest
+    environment:
+      QUEUE: transcode
+      IDENTITY: "video-{{.Task.Slot}}@{{.Node.Hostname}}"
+      ACTIVITY_COUNT: "1"
+    deploy: *deploy
+
+  audio:
+    <<: *worker
+    image: registry.lan.bcc.media/bcc-media/flows/temporal-transcode-worker:latest
+    environment:
+      QUEUE: audio
+      IDENTITY: "audio-{{.Task.Slot}}@{{.Node.Hostname}}"
+      ACTIVITY_COUNT: "2"
+    deploy: *deploy
+
+networks:
+  default:
+    driver: overlay
