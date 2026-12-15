@@ -132,3 +132,18 @@ Found while switching to the new transcriber service (`../transcriber`).
 
 - The `UpdateAssetRelations` activity (`activities/vidispine/meta.go`) indexes `title[len(title)-4]` without checking the length. A related item whose title is shorter than 4 characters after the extension is dropped (for example "ab.wav") panics the activity.
 - Relations are added through Cantemo (`cantemo.Client.AddRelation`) but read and, since `RelinkAudio`, deleted through Vidispine. If Portal keeps its own copy of relations, a Vidispine delete may not show up in the Portal UI right away. If it doesn't, move to a Cantemo delete endpoint.
+
+## VOD encode ladder (added 2026-12-11)
+
+- `VideoH264` (`services/transcode/video.go`) never reads `Bitrate` or `BufferSize`, so the bitrate table in `workflows/export/prepare_files.go` (10M down to 320k, 2M buffer) has no effect. Every rung is plain CRF 22 with no `-maxrate`/`-bufsize`, so peak bitrates are unbounded, which is bad for adaptive streaming. Either wire them in as a VBV cap or delete the table.
+- `VideoH264` asks for `-profile:v high422` with `-level:v 1.3` and outputs `yuv420p`. Level 1.3 is far too low for HD, and the profile doesn't match 4:2:0 output, so x264 either overrides both or writes wrong signalling. Use `high` and drop the level, or set it per resolution. Measured on WOSH S01E01: x264 really encodes with `ref=1` because of level 1.3, and the uncapped 1080p rung averages 13.4 Mbps (peaks 21 Mbps per 5.76 s segment), 6.6× the 720p rung.
+- Audio languages are spread across the rung MP4s (`mux_files.go`) only because of MediaPackage's 9-track limit. If MediaPackage goes away, every audio language can go in its own audio-only CMAF track instead.
+
+## Rclone job waits (added 2026-12-14)
+
+- `RcloneWaitForJob` (`activities/rclone.go`) turns every `CheckJobStatus` error into the non-retryable `rclone_job_failed`, including rclone's `job not found`. When thousands of copies are queued (seen after resetting ~15k TranscribeVX runs), the wait activity starts after rclone has already finished and expired the job, so a copy that worked fails the workflow. Treat `job not found` as "check the destination" (or retryable), and/or raise the rclone server's `--rc-job-expire-duration`.
+
+## Shape paths (added 2026-12-15)
+
+- `Shape.GetPath` (`services/vidispine/vsapi/shapes.go`) strips the URI scheme with `URI[0][7:]`. That assumes `file://`: a URI shorter than 7 characters panics, and an `s3://` or other URI gives a wrong path. Parse the URI and check its scheme instead.
+- `workflows/vb_export/vb_export.go` calls `paths.MustParse(shape.GetPath())` in workflow code (lines ~223 and ~268). A shape on unknown storage panics the workflow task, and Temporal retries that task forever instead of failing the workflow. Use `paths.Parse` and return the error.

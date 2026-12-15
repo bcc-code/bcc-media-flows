@@ -44,8 +44,18 @@ func (a Activities) GetFileFromVXActivity(ctx context.Context, params GetFileFro
 			continue
 		}
 
+		rawPath := shape.GetPath()
+		filePath, err := paths.Parse(rawPath)
+		if err != nil {
+			return nil, temporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("shape %s of %s has a path on no known storage: %q", tag, params.VXID, rawPath),
+				"invalid_path",
+				err,
+			)
+		}
+
 		return &GetFileFromVXResult{
-			FilePath: paths.MustParse(shape.GetPath()),
+			FilePath: filePath,
 			ShapeTag: tag,
 		}, nil
 	}
