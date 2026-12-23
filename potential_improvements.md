@@ -147,3 +147,12 @@ Found while switching to the new transcriber service (`../transcriber`).
 
 - `Shape.GetPath` (`services/vidispine/vsapi/shapes.go`) strips the URI scheme with `URI[0][7:]`. That assumes `file://`: a URI shorter than 7 characters panics, and an `s3://` or other URI gives a wrong path. Parse the URI and check its scheme instead.
 - `workflows/vb_export/vb_export.go` calls `paths.MustParse(shape.GetPath())` in workflow code (lines ~223 and ~268). A shape on unknown storage panics the workflow task, and Temporal retries that task forever instead of failing the workflow. Use `paths.Parse` and return the error.
+
+## B2 export (added 2026-12-23)
+
+- `VXExport` (`workflows/export/vx_export.go`) reads `data.Clips[0]` right after `announceExportStarted` has announced "No clips found". An export without clips panics the workflow task, which Temporal retries forever. Return an error instead.
+- `wfutils.PublishEvent` (`utils/workflows/event.go`) calls `uuid.NewString()` directly in workflow code, so the event ID differs on replay. Use `workflow.SideEffect`.
+- The `activities` tests write to `activities/testdata/generated` and fail with "File exists" when the outputs of an earlier run are still there. Use `t.TempDir()`, or pass `-y`.
+- `GetTimedMetadataChapters` (`activities/platform/chapters.go`) replaces a chapter timestamp of 0 with `OriginalStart`, the clip's in-point in the source item. A chapter at the start of a subclip then gets a time past the end of the export. A B2 export stops with an error on it; VOD exports send it on.
+- The download files' `Resolution` (`handleFileWorkflowFuture` in `workflows/export/vx_export_vod.go`) is the requested size, not the encoded one. A 4:3 source exported at 1920x1080 becomes 1440x1080 but is announced as 1920x1080.
+- `prepareAudioFiles` (`workflows/export/vx_export_vod.go`) only logs a failed AAC encode, and `assignLanguagesToResolutions` drops languages beyond 8 per rendition. In both cases a VOD export succeeds with languages missing. B2 exports check for both.

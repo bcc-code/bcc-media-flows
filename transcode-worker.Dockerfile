@@ -63,6 +63,15 @@ RUN mkdir -p /deps \
             mkdir -p "$dest"; cp -L "$lib" "$dest/"; \
         done
 
+# Shaka Packager (static binary) for the PackageHLS activity.
+FROM ubuntu:24.04 AS packager
+ARG PACKAGER_VERSION=v3.9.3
+ARG PACKAGER_SHA256=7a3cf35ad146fd7810b4ededab363c8a3e6121d1b2c8391f53863126186f9ee6
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+ && curl -fsSL "https://github.com/shaka-project/shaka-packager/releases/download/${PACKAGER_VERSION}/packager-linux-x64" -o /packager \
+ && echo "${PACKAGER_SHA256}  /packager" | sha256sum -c - \
+ && chmod 0755 /packager
+
 # Lean runtime: just the two binaries, the .so files they actually link, fonts for
 # drawtext/libass, and ca-certificates. No ffmpeg metapackage, no duplicate binary.
 FROM ubuntu:24.04 AS runtime
@@ -72,6 +81,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=ffmpeg-build /deps/ /
 COPY --from=ffmpeg-build /usr/local/bin/ffmpeg  /usr/local/bin/ffmpeg
 COPY --from=ffmpeg-build /usr/local/bin/ffprobe /usr/local/bin/ffprobe
+COPY --from=packager /packager /usr/local/bin/packager
 RUN ldconfig
 WORKDIR /
 COPY --from=build /app /worker/bin

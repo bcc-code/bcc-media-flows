@@ -25,12 +25,14 @@ var (
 	AssetExportDestinationBMM            = AssetExportDestination{Value: "bmm"}
 	AssetExportDestinationBMMIntegration = AssetExportDestination{Value: "bmm-integration"}
 	AssetExportDestinationIsilon         = AssetExportDestination{Value: "isilon"}
+	AssetExportDestinationB2             = AssetExportDestination{Value: "b2"}
 	AssetExportDestinations              = enum.New(
 		AssetExportDestinationXDCAM,
 		AssetExportDestinationVOD,
 		AssetExportDestinationBMM,
 		AssetExportDestinationBMMIntegration,
 		AssetExportDestinationIsilon,
+		AssetExportDestinationB2,
 	)
 )
 
@@ -216,7 +218,16 @@ func VXExport(ctx workflow.Context, params VXExportParams) ([]wfutils.ResultOrEr
 			}
 			childParams.Upload = false
 			childParams.OutputDir = wfutils.GetIsilonExportFolder(ctx, data.SafeTitle)
-			fallthrough
+			w = VXExportToVOD
+		case AssetExportDestinationB2:
+			// The same workflow as VOD, which can run next to it: apart, so they do not
+			// write the same temp files.
+			childParams.TempDir = tempDir.Append("b2")
+			err = wfutils.CreateFolder(ctx, childParams.TempDir)
+			if err != nil {
+				return nil, err
+			}
+			w = VXExportToVOD
 		case AssetExportDestinationVOD:
 			w = VXExportToVOD
 		case AssetExportDestinationXDCAM:

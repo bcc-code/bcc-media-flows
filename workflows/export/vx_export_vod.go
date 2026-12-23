@@ -42,6 +42,13 @@ func VXExportToVOD(ctx workflow.Context, params VXExportChildWorkflowParams) (*V
 		}).Future
 	}
 
+	if params.ExportDestination == AssetExportDestinationB2 {
+		// Before the encoding, which takes hours.
+		if err := checkB2Export(ctx, params, chapterDataWF); err != nil {
+			return nil, err
+		}
+	}
+
 	err := copySubtitlesToOutput(ctx, params)
 	if err != nil {
 		return nil, err
@@ -73,6 +80,12 @@ func VXExportToVOD(ctx workflow.Context, params VXExportChildWorkflowParams) (*V
 		fileFutures:            wfutils.NewFutureGroup(ctx),
 		qualitiesWithLanguages: assignLanguagesToResolutions(audioKeys, params.ParentParams.Resolutions),
 		smilVideos:             make(map[resolutionString]smil.Video),
+	}
+
+	if params.ExportDestination == AssetExportDestinationB2 {
+		if err := service.checkB2Audio(ctx, audioFiles); err != nil {
+			return nil, err
+		}
 	}
 
 	onVideoCreated := func(f workflow.Future, resolution utils.Resolution) {
@@ -129,6 +142,10 @@ func VXExportToVOD(ctx workflow.Context, params VXExportChildWorkflowParams) (*V
 	}
 	if len(service.errs) > 0 {
 		return nil, errors.Join(service.errs...)
+	}
+
+	if params.ExportDestination == AssetExportDestinationB2 {
+		return service.publishToB2(ctx, chapterDataWF, params.OutputDir, primaryMediaType)
 	}
 
 	return service.setMetadataAndPublishToVOD(
@@ -435,7 +452,7 @@ func (v *vxExportVodService) handleStreamWorkflowFuture(ctx workflow.Context, re
 }
 
 func (v *vxExportVodService) copyToIngest(ctx workflow.Context, path paths.Path) {
-	if !v.params.Upload {
+	if !v.params.Upload || v.params.ExportDestination == AssetExportDestinationB2 {
 		return
 	}
 	jobID, err := wfutils.Execute(ctx, activities.Util.RcloneCopyFile, activities.RcloneFileInput{

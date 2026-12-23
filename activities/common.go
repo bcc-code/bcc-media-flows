@@ -2,6 +2,7 @@ package activities
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/bcc-code/bcc-media-flows/services/ffmpeg"
@@ -13,9 +14,13 @@ func registerProgressCallback(ctx context.Context) (chan struct{}, func(ffmpeg.P
 }
 
 func newHeartBeater[T any](ctx context.Context) (chan struct{}, func(T)) {
+	// The callback runs on the activity's goroutine, the ticker on its own.
+	var mu sync.Mutex
 	var info T
 
 	cb := func(i T) {
+		mu.Lock()
+		defer mu.Unlock()
 		info = i
 	}
 
@@ -28,7 +33,10 @@ func newHeartBeater[T any](ctx context.Context) (chan struct{}, func(T)) {
 		for {
 			select {
 			case <-timer.C:
-				activity.RecordHeartbeat(ctx, info)
+				mu.Lock()
+				current := info
+				mu.Unlock()
+				activity.RecordHeartbeat(ctx, current)
 				if ctx.Err() != nil {
 					return
 				}
