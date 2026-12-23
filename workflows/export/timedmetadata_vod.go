@@ -66,11 +66,7 @@ func ExportTimedMetadata(ctx workflow.Context, params ExportTimedMetadataParams)
 		}, nil
 	}
 
-	marshalled, err := wfutils.MarshalJson(ctx, timedMetadata)
-	if err != nil {
-		return nil, err
-	}
-	err = wfutils.WriteFile(ctx, outputDir.Append("timedmetadata.json"), marshalled)
+	err = wfutils.WriteJson(ctx, outputDir.Append("timedmetadata.json"), timedMetadata)
 	if err != nil {
 		return nil, err
 	}

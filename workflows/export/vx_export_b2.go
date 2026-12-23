@@ -59,8 +59,8 @@ func (v *vxExportVodService) publishToB2(
 			Path:              hlsResult.Master,
 			Type:              "hls_cmaf",
 			Configuration:     "cmaf",
-			AudioLanguages:    nonNil(hlsResult.AudioLanguages),
-			SubtitleLanguages: nonNil(hlsResult.SubtitleLanguages),
+			AudioLanguages:    hlsResult.AudioLanguages,
+			SubtitleLanguages: hlsResult.SubtitleLanguages,
 		}},
 		Subtitles: hlsResult.SubtitleFiles,
 	}
@@ -78,11 +78,7 @@ func (v *vxExportVodService) publishToB2(
 		}
 		// The platform rejects a chapters file without chapters.
 		if len(chapters) > 0 {
-			marshalled, err := wfutils.MarshalJson(ctx, chapters)
-			if err != nil {
-				return nil, err
-			}
-			if err := wfutils.WriteFile(ctx, packageDir.Append("chapters.json"), marshalled); err != nil {
+			if err := wfutils.WriteJson(ctx, packageDir.Append("chapters.json"), chapters); err != nil {
 				return nil, err
 			}
 			pkg.ChaptersFile = "chapters.json"
@@ -93,11 +89,7 @@ func (v *vxExportVodService) publishToB2(
 	// folder would be a second asset on the platform.
 	folder := b2delivery.FolderName(v.params.ExportData.SafeTitle, v.params.RunID)
 
-	marshalled, err := wfutils.MarshalJson(ctx, pkg)
-	if err != nil {
-		return nil, err
-	}
-	if err := wfutils.WriteFile(ctx, metaDir.Append(b2delivery.FileName), marshalled); err != nil {
+	if err := wfutils.WriteJson(ctx, metaDir.Append(b2delivery.FileName), pkg); err != nil {
 		return nil, err
 	}
 
@@ -263,16 +255,12 @@ func (v *vxExportVodService) packageHLSInput(ctx workflow.Context, outputDir, pa
 	return input, nil
 }
 
-// copyFilesToPackage copies the download files into the package's mux folder and
-// lists them with platform language codes. It copies because a move that is retried
-// after it succeeded no longer finds its source.
+// copyFilesToPackage copies the download files into the package's mux folder and lists
+// them there. It copies because a move that is retried after it succeeded no longer
+// finds its source.
 func (v *vxExportVodService) copyFilesToPackage(ctx workflow.Context, outputDir, packageDir paths.Path) ([]asset.IngestFileMeta, error) {
 	var files []asset.IngestFileMeta
 	for _, f := range v.files {
-		lang, err := b2delivery.PlatformLanguage(f.AudioLanguage)
-		if err != nil {
-			return nil, err
-		}
 		if err := b2delivery.CheckPath(f.Path); err != nil {
 			return nil, invalidB2Export(err)
 		}
@@ -280,15 +268,7 @@ func (v *vxExportVodService) copyFilesToPackage(ctx workflow.Context, outputDir,
 			return nil, err
 		}
 		f.Path = "mux/" + f.Path
-		f.AudioLanguage = lang
 		files = append(files, f)
 	}
 	return files, nil
-}
-
-func nonNil(s []string) []string {
-	if s == nil {
-		return []string{}
-	}
-	return s
 }

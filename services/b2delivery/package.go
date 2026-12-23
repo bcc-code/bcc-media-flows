@@ -45,8 +45,8 @@ type Stream struct {
 	Path              string   `json:"path"`
 	Type              string   `json:"type"`
 	Configuration     string   `json:"configuration,omitempty"`
-	AudioLanguages    []string `json:"audiolanguages"`
-	SubtitleLanguages []string `json:"subtitlelanguages"`
+	AudioLanguages    []string `json:"audiolanguages,omitempty"`
+	SubtitleLanguages []string `json:"subtitlelanguages,omitempty"`
 }
 
 // FolderName is the package's folder. The platform makes one asset of each folder.

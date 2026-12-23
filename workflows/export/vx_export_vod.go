@@ -353,22 +353,13 @@ func (v *vxExportVodService) setMetadataAndPublishToVOD(
 		if err != nil {
 			return nil, err
 		}
-		marshalled, err := wfutils.MarshalJson(ctx, chaptersData)
-		if err != nil {
-			return nil, err
-		}
-		err = wfutils.WriteFile(ctx, outputDir.Append("chapters.json"), marshalled)
+		err = wfutils.WriteJson(ctx, outputDir.Append("chapters.json"), chaptersData)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	marshalled, err := wfutils.MarshalJson(ctx, ingestData)
-	if err != nil {
-		return nil, err
-	}
-
-	err = wfutils.WriteFile(ctx, outputDir.Append("ingest.json"), marshalled)
+	err = wfutils.WriteJson(ctx, outputDir.Append("ingest.json"), ingestData)
 	if err != nil {
 		return nil, err
 	}
