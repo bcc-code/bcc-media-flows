@@ -49,9 +49,9 @@ func packetsMD5(t *testing.T, file, selector string) (hash, start string) {
 	return hash, strings.Trim(packets[0], ",")
 }
 
-// Runs the real ffmpeg and Shaka Packager. Set PACKAGER, or have packager on PATH.
+// Runs the real ffmpeg and Shaka Packager. It is skipped when packager is not on PATH.
 func TestPackage_RealPackager(t *testing.T) {
-	for _, bin := range []string{Packager(), "ffmpeg", "ffprobe"} {
+	for _, bin := range []string{packager, "ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(bin); err != nil {
 			t.Skipf("%s not found", bin)
 		}

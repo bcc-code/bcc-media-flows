@@ -174,13 +174,8 @@ func buildPlan(in Input, heights []int, subtitleLangs []string) (*plan, error) {
 	return p, nil
 }
 
-// Packager is the Shaka Packager binary; PACKAGER overrides it.
-func Packager() string {
-	if p := os.Getenv("PACKAGER"); p != "" {
-		return p
-	}
-	return "packager"
-}
+// packager is the Shaka Packager binary, on PATH.
+const packager = "packager"
 
 // Package demuxes the renditions, converts the subtitles to WebVTT and packages
 // everything into one CMAF HLS master. heartbeat is called between the steps.
@@ -213,7 +208,7 @@ func Package(ctx context.Context, in Input, subtitleLangs []string, heartbeat fu
 	if err := os.MkdirAll(in.WorkDir, ffmpeg.OutputDirMode); err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(in.WorkDir)
+	defer func() { _ = os.RemoveAll(in.WorkDir) }()
 
 	for _, d := range p.demuxes {
 		// ffmpeg.Run takes no context, so a cancelled attempt stops between the steps.
@@ -237,7 +232,7 @@ func Package(ctx context.Context, in Input, subtitleLangs []string, heartbeat fu
 
 	heartbeat("package")
 	args := append(append([]string{}, p.streams...), p.packagerFlags...)
-	cmd := exec.CommandContext(ctx, Packager(), args...)
+	cmd := exec.CommandContext(ctx, packager, args...)
 	if _, err := utils.ExecuteCmd(cmd, nil); err != nil {
 		return nil, fmt.Errorf("shaka packager: %w", err)
 	}

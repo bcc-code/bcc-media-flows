@@ -3,6 +3,7 @@ package miscworkflows
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/bcc-code/bcc-media-flows/activities"
@@ -20,8 +21,11 @@ type CopyVXWithRelatedTestSuite struct {
 	suite.Suite
 	testsuite.WorkflowTestSuite
 
-	env    *testsuite.TestWorkflowEnvironment
-	copies []activities.MoveFileInput
+	env *testsuite.TestWorkflowEnvironment
+
+	// The copies run in parallel, each on its own goroutine.
+	copiesMu sync.Mutex
+	copies   []activities.MoveFileInput
 }
 
 func TestCopyVXWithRelated(t *testing.T) {
@@ -69,6 +73,8 @@ func (s *CopyVXWithRelatedTestSuite) expectFolderAndCopies(n int) {
 		return
 	}
 	s.env.OnActivity(activities.Util.CopyFile, mock.Anything, mock.Anything).Times(n).Run(func(args mock.Arguments) {
+		s.copiesMu.Lock()
+		defer s.copiesMu.Unlock()
 		s.copies = append(s.copies, args.Get(1).(activities.MoveFileInput))
 	}).Return(nil, nil)
 }
