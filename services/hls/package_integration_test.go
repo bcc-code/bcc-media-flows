@@ -2,6 +2,7 @@ package hls
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -30,6 +31,24 @@ func playlistRefs(t *testing.T, playlist string) []string {
 	return refs
 }
 
+// packetsMD5 is the hash of a track's encoded packets and the time of the first one.
+func packetsMD5(t *testing.T, file, selector string) (hash, start string) {
+	var hls []string
+	if filepath.Ext(file) == ".m3u8" {
+		hls = []string{"-allowed_extensions", "ALL"}
+	}
+	run := func(bin string, args ...string) string {
+		b, err := exec.Command(bin, append(append([]string{"-v", "error"}, hls...), args...)...).CombinedOutput()
+		require.NoError(t, err, string(b))
+		return string(b)
+	}
+	hash = run("ffmpeg", "-i", file, "-map", "0:"+selector, "-c", "copy", "-f", "md5", "-")
+	require.Regexp(t, `^MD5=[0-9a-f]{32}\s*$`, hash)
+	packets := strings.Fields(run("ffprobe", "-select_streams", selector, "-show_entries", "packet=pts_time", "-of", "csv=p=0", file))
+	require.NotEmpty(t, packets)
+	return hash, strings.Trim(packets[0], ",")
+}
+
 // Runs the real ffmpeg and Shaka Packager. Set PACKAGER, or have packager on PATH.
 func TestPackage_RealPackager(t *testing.T) {
 	for _, bin := range []string{Packager(), "ffmpeg", "ffprobe"} {
@@ -39,11 +58,13 @@ func TestPackage_RealPackager(t *testing.T) {
 	}
 
 	dir := t.TempDir()
+	tone := 200
 	render := func(name, size string, tracks int) string {
 		out := filepath.Join(dir, name)
 		args := []string{"-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=" + size + ":r=25:d=12"}
 		for range tracks {
-			args = append(args, "-f", "lavfi", "-i", "sine=d=12:r=48000")
+			tone += 200
+			args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("sine=f=%d:d=12:r=48000", tone))
 		}
 		args = append(args, "-map", "0:v")
 		for i := range tracks {
@@ -109,5 +130,26 @@ func TestPackage_RealPackager(t *testing.T) {
 		b, err = exec.Command("ffmpeg", "-v", "error", "-allowed_extensions", "ALL", "-i", master, "-map", "0:v", "-map", "0:a", "-f", "null", "-").CombinedOutput()
 		require.NoError(t, err, string(b))
 		require.Empty(t, string(b))
+
+		// Every track has exactly the packets that went in, from the same moment, so nothing
+		// is missing, cut short, out of sync or under the wrong language. The tones differ per
+		// track for this.
+		for playlist, src := range map[string]struct{ file, from, selector string }{
+			"video_720p": {in.Renditions[0].File, "v:0", "v:0"},
+			"video_360p": {in.Renditions[1].File, "v:0", "v:0"},
+			"audio_no":   {in.Renditions[0].File, "a:0", "a:0"},
+			"audio_en":   {in.Renditions[0].File, "a:1", "a:0"},
+			"audio_de":   {in.Renditions[1].File, "a:0", "a:0"},
+		} {
+			wantHash, wantStart := packetsMD5(t, src.file, src.from)
+			hash, start := packetsMD5(t, filepath.Join(cmaf, playlist+".m3u8"), src.selector)
+			require.Equal(t, wantHash, hash, playlist)
+			require.Equal(t, wantStart, start, playlist)
+		}
+
+		vtt, err := os.ReadFile(filepath.Join(out, res.SubtitleFiles["no"]))
+		require.NoError(t, err)
+		require.Contains(t, string(vtt), "Hei")
+		require.Contains(t, string(vtt), "Hallo")
 	}
 }
