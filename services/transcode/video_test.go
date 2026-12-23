@@ -38,4 +38,12 @@ func Test_H264Video_WeirdResolutions(t *testing.T) {
 
 	assert.NoError(t, err)
 	assert.NotNil(t, r)
+
+	// 720x608 does not fill 320x180.
+	info, err := ffmpeg.GetStreamInfo(r.OutputPath.Local())
+	assert.NoError(t, err)
+	assert.Equal(t, 180, info.Height)
+	assert.Less(t, info.Width, 320)
+	assert.Equal(t, info.Width, r.Resolution.Width)
+	assert.Equal(t, info.Height, r.Resolution.Height)
 }

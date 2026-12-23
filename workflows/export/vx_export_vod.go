@@ -110,6 +110,11 @@ func VXExportToVOD(ctx workflow.Context, params VXExportChildWorkflowParams) (*V
 			service.handleStreamWorkflowFuture(ctx, resolutionWithLanguages, f)
 		}
 		service.fileFutures.Add(future, onFileCreated)
+		encoded := result.Resolution
+		if encoded.Width == 0 {
+			// Encoded by a worker from before the result had a resolution.
+			encoded = resolution
+		}
 		if resolution.IsFile {
 			for _, key := range audioKeys {
 				lang := key
@@ -117,7 +122,7 @@ func VXExportToVOD(ctx workflow.Context, params VXExportChildWorkflowParams) (*V
 
 				future := createTranslatedFile(ctx, lang, result.OutputPath, params.OutputDir, audioPath, params.MergeResult.SubtitleFiles)
 				onFileCreated := func(f workflow.Future) {
-					service.handleFileWorkflowFuture(ctx, lang, resolution, f)
+					service.handleFileWorkflowFuture(ctx, lang, encoded, f)
 				}
 				service.fileFutures.Add(future, onFileCreated)
 			}

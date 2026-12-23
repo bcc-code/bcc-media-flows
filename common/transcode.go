@@ -19,6 +19,9 @@ type VideoInput struct {
 
 type VideoResult struct {
 	OutputPath paths.Path
+	// Resolution is the encoded size. It differs from the requested one when the source
+	// has another aspect ratio.
+	Resolution utils.Resolution
 }
 
 type AudioInput struct {

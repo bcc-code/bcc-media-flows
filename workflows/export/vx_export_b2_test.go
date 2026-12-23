@@ -32,12 +32,15 @@ type b2Recorder struct {
 }
 
 func setupB2Env(t *testing.T, packageErr error) (*testsuite.TestWorkflowEnvironment, *b2Recorder) {
+	return setupB2EnvWithVideo(t, packageErr, &common.VideoResult{OutputPath: testPath("video.mp4")})
+}
+
+func setupB2EnvWithVideo(t *testing.T, packageErr error, video *common.VideoResult) (*testsuite.TestWorkflowEnvironment, *b2Recorder) {
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
 	rec := &b2Recorder{}
 
-	env.OnActivity(activities.Video.TranscodeToVideoH264, mock.Anything, mock.Anything).Return(
-		&common.VideoResult{OutputPath: testPath("video.mp4")}, nil)
+	env.OnActivity(activities.Video.TranscodeToVideoH264, mock.Anything, mock.Anything).Return(video, nil)
 	env.OnActivity(activities.Util.CreateFolder, mock.Anything, mock.Anything).Return(nil, nil)
 	env.OnActivity(activities.Util.CopyFile, mock.Anything, mock.Anything).Return(nil, nil)
 
@@ -238,6 +241,25 @@ func TestVXExport_DestinationFolders(t *testing.T) {
 			} else {
 				require.Contains(t, temp, "isilon")
 			}
+		})
+	}
+}
+
+// A 4:3 source does not fill the requested 16:9.
+func TestVXExportToB2_AnnouncesTheEncodedResolution(t *testing.T) {
+	for name, tc := range map[string]struct {
+		encoded utils.Resolution
+		want    string
+	}{
+		"encoded":    {utils.Resolution{Width: 720, Height: 540}, "720x540"},
+		"old worker": {utils.Resolution{}, "960x540"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, rec := setupB2EnvWithVideo(t, nil, &common.VideoResult{OutputPath: testPath("video.mp4"), Resolution: tc.encoded})
+			env.ExecuteWorkflow(VXExportToVOD, b2TestParams())
+			require.NoError(t, env.GetWorkflowError())
+			require.Len(t, rec.pkg.Files, 1)
+			require.Equal(t, tc.want, rec.pkg.Files[0].Resolution)
 		})
 	}
 }
