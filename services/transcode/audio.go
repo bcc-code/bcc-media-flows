@@ -227,6 +227,7 @@ func SplitAudioChannels(filePath, outputDir paths.Path, cb ffmpeg.ProgressCallba
 	}
 
 	params := []string{
+		"-y", // a retried activity finds the files of the attempt before it
 		"-i", filePath.Local(),
 	}
 
@@ -273,6 +274,7 @@ func ExtractAudioChannels(filePath paths.Path, output map[int]paths.Path, cb ffm
 	params := []string{
 		"-progress", "pipe:1",
 		"-hide_banner",
+		"-y", // a retried activity finds the files of the attempt before it
 		"-i", filePath.Local(),
 	}
 
@@ -296,6 +298,7 @@ func GenerateToneFile(frequency int, duration float64, sampleRate int, timecode 
 	}
 
 	params := []string{
+		"-y", // a retried activity finds the file of the attempt before it
 		"-f", "lavfi",
 		"-i", fmt.Sprintf("sine=frequency=%d:sample_rate=%d:duration=%f", frequency, sampleRate, duration),
 		"-codec:a", "pcm_s24le",
