@@ -78,6 +78,15 @@ func WriteFile(ctx workflow.Context, file paths.Path, data []byte) error {
 	}).Wait(ctx)
 }
 
+// WriteJson writes data to file as JSON.
+func WriteJson(ctx workflow.Context, file paths.Path, data any) error {
+	marshalled, err := MarshalJson(ctx, data)
+	if err != nil {
+		return err
+	}
+	return WriteFile(ctx, file, marshalled)
+}
+
 func ReadFile(ctx workflow.Context, file paths.Path) ([]byte, error) {
 	return Execute(ctx, activities.Util.ReadFile, activities.FileInput{
 		Path: file,

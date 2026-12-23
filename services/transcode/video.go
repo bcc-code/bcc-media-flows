@@ -101,5 +101,6 @@ func VideoH264(input common.VideoInput, cb ffmpeg.ProgressCallback) (*common.Vid
 
 	return &common.VideoResult{
 		OutputPath: outputPath,
+		Resolution: ffmpegResolution,
 	}, nil
 }

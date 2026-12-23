@@ -42,6 +42,13 @@ func VXExportToVOD(ctx workflow.Context, params VXExportChildWorkflowParams) (*V
 		}).Future
 	}
 
+	if params.ExportDestination == AssetExportDestinationB2 {
+		// Before the encoding, which takes hours.
+		if err := checkB2Export(ctx, params, chapterDataWF); err != nil {
+			return nil, err
+		}
+	}
+
 	err := copySubtitlesToOutput(ctx, params)
 	if err != nil {
 		return nil, err
@@ -75,6 +82,12 @@ func VXExportToVOD(ctx workflow.Context, params VXExportChildWorkflowParams) (*V
 		smilVideos:             make(map[resolutionString]smil.Video),
 	}
 
+	if params.ExportDestination == AssetExportDestinationB2 {
+		if err := service.checkB2Audio(ctx, audioFiles); err != nil {
+			return nil, err
+		}
+	}
+
 	onVideoCreated := func(f workflow.Future, resolution utils.Resolution) {
 		result, err := wfutils.FutureResult[*common.VideoResult](ctx, f)
 		if err != nil {
@@ -97,6 +110,11 @@ func VXExportToVOD(ctx workflow.Context, params VXExportChildWorkflowParams) (*V
 			service.handleStreamWorkflowFuture(ctx, resolutionWithLanguages, f)
 		}
 		service.fileFutures.Add(future, onFileCreated)
+		encoded := result.Resolution
+		if encoded.Width == 0 {
+			// Encoded by a worker from before the result had a resolution.
+			encoded = resolution
+		}
 		if resolution.IsFile {
 			for _, key := range audioKeys {
 				lang := key
@@ -104,7 +122,7 @@ func VXExportToVOD(ctx workflow.Context, params VXExportChildWorkflowParams) (*V
 
 				future := createTranslatedFile(ctx, lang, result.OutputPath, params.OutputDir, audioPath, params.MergeResult.SubtitleFiles)
 				onFileCreated := func(f workflow.Future) {
-					service.handleFileWorkflowFuture(ctx, lang, resolution, f)
+					service.handleFileWorkflowFuture(ctx, lang, encoded, f)
 				}
 				service.fileFutures.Add(future, onFileCreated)
 			}
@@ -129,6 +147,10 @@ func VXExportToVOD(ctx workflow.Context, params VXExportChildWorkflowParams) (*V
 	}
 	if len(service.errs) > 0 {
 		return nil, errors.Join(service.errs...)
+	}
+
+	if params.ExportDestination == AssetExportDestinationB2 {
+		return service.publishToB2(ctx, chapterDataWF, params.OutputDir, primaryMediaType)
 	}
 
 	return service.setMetadataAndPublishToVOD(
@@ -331,22 +353,13 @@ func (v *vxExportVodService) setMetadataAndPublishToVOD(
 		if err != nil {
 			return nil, err
 		}
-		marshalled, err := wfutils.MarshalJson(ctx, chaptersData)
-		if err != nil {
-			return nil, err
-		}
-		err = wfutils.WriteFile(ctx, outputDir.Append("chapters.json"), marshalled)
+		err = wfutils.WriteJson(ctx, outputDir.Append("chapters.json"), chaptersData)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	marshalled, err := wfutils.MarshalJson(ctx, ingestData)
-	if err != nil {
-		return nil, err
-	}
-
-	err = wfutils.WriteFile(ctx, outputDir.Append("ingest.json"), marshalled)
+	err = wfutils.WriteJson(ctx, outputDir.Append("ingest.json"), ingestData)
 	if err != nil {
 		return nil, err
 	}
@@ -396,7 +409,7 @@ func (v *vxExportVodService) handleFileWorkflowFuture(ctx workflow.Context, lang
 		v.errs = append(v.errs, err)
 		return
 	}
-	code := languages.LanguagesByISO[lang].ISO6392TwoLetter
+	code := languages.LanguagesByISO[lang].PlatformCode()
 	if code == "" {
 		code = lang
 	}
@@ -435,7 +448,7 @@ func (v *vxExportVodService) handleStreamWorkflowFuture(ctx workflow.Context, re
 }
 
 func (v *vxExportVodService) copyToIngest(ctx workflow.Context, path paths.Path) {
-	if !v.params.Upload {
+	if !v.params.Upload || v.params.ExportDestination == AssetExportDestinationB2 {
 		return
 	}
 	jobID, err := wfutils.Execute(ctx, activities.Util.RcloneCopyFile, activities.RcloneFileInput{

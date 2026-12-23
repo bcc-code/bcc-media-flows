@@ -446,7 +446,7 @@ func generateThumbnailForShort(ctx workflow.Context, destFolder paths.Path, shor
 		return outputFilePath, nil
 	}
 
-	ffmpegArgs := []string{"-i", filePath.Local(), "-vf", "select=eq(n\\,29)", "-vframes", "1", "-q:v", "3", "-update", "1", outputFilePath.Local()}
+	ffmpegArgs := []string{"-y", "-i", filePath.Local(), "-vf", "select=eq(n\\,29)", "-vframes", "1", "-q:v", "3", "-update", "1", outputFilePath.Local()}
 
 	err = wfutils.Execute(ctx, activities.Video.ExecuteFFmpeg, activities.ExecuteFFmpegInput{Arguments: ffmpegArgs}).Wait(ctx)
 	return outputFilePath, err
