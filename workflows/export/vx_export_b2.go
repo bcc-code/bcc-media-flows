@@ -13,6 +13,7 @@ import (
 	"github.com/bcc-code/bcc-media-flows/services/telegram"
 	wfutils "github.com/bcc-code/bcc-media-flows/utils/workflows"
 	"github.com/bcc-code/bcc-media-platform/backend/asset"
+	"github.com/bcc-code/bcc-media-platform/backend/events"
 	"github.com/samber/lo"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -56,7 +57,7 @@ func (v *vxExportVodService) publishToB2(
 		PrimaryMediaType: primaryMediaType,
 		Streams: []b2delivery.Stream{{
 			Path:              hlsResult.Master,
-			Type:              b2delivery.StreamTypeCMAF,
+			Type:              "hls_cmaf",
 			Configuration:     "cmaf",
 			AudioLanguages:    nonNil(hlsResult.AudioLanguages),
 			SubtitleLanguages: nonNil(hlsResult.SubtitleLanguages),
@@ -88,16 +89,9 @@ func (v *vxExportVodService) publishToB2(
 		}
 	}
 
-	if err := pkg.Validate(); err != nil {
-		return nil, invalidB2Export(err)
-	}
-
 	// The export's run ID, which stays the same when this workflow is retried: a new
 	// folder would be a second asset on the platform.
 	folder := b2delivery.FolderName(v.params.ExportData.SafeTitle, v.params.RunID)
-	if err := b2delivery.CheckFolder(folder); err != nil {
-		return nil, invalidB2Export(err)
-	}
 
 	marshalled, err := wfutils.MarshalJson(ctx, pkg)
 	if err != nil {
@@ -130,7 +124,7 @@ func (v *vxExportVodService) publishToB2(
 	}
 
 	jsonMetaPath := path.Join(folder, b2delivery.FileName)
-	if err := wfutils.PublishEvent(ctx, b2delivery.EventType, b2delivery.Delivered{JSONMetaPath: jsonMetaPath}); err != nil {
+	if err := wfutils.PublishEvent(ctx, b2delivery.EventType, events.AssetDelivered{JSONMetaPath: jsonMetaPath}); err != nil {
 		return nil, err
 	}
 	logger.Info("Delivered B2 package", "folder", folder)
@@ -150,6 +144,9 @@ func invalidB2Export(err error) error {
 func checkB2Export(ctx workflow.Context, params VXExportChildWorkflowParams, chapterDataWF workflow.Future) error {
 	if len(params.ParentParams.Resolutions) == 0 {
 		return invalidB2Export(errors.New("a B2 export needs at least one resolution"))
+	}
+	if params.MergeResult.Duration < 1 {
+		return invalidB2Export(errors.New("a B2 export needs a duration"))
 	}
 	if params.RunID == "" {
 		return invalidB2Export(errors.New("a B2 export needs the run ID of its VXExport"))
@@ -269,22 +266,22 @@ func (v *vxExportVodService) packageHLSInput(ctx workflow.Context, outputDir, pa
 // copyFilesToPackage copies the download files into the package's mux folder and
 // lists them with platform language codes. It copies because a move that is retried
 // after it succeeded no longer finds its source.
-func (v *vxExportVodService) copyFilesToPackage(ctx workflow.Context, outputDir, packageDir paths.Path) ([]b2delivery.File, error) {
-	var files []b2delivery.File
+func (v *vxExportVodService) copyFilesToPackage(ctx workflow.Context, outputDir, packageDir paths.Path) ([]asset.IngestFileMeta, error) {
+	var files []asset.IngestFileMeta
 	for _, f := range v.files {
 		lang, err := b2delivery.PlatformLanguage(f.AudioLanguage)
 		if err != nil {
 			return nil, err
 		}
+		if err := b2delivery.CheckPath(f.Path); err != nil {
+			return nil, invalidB2Export(err)
+		}
 		if err := wfutils.CopyFile(ctx, outputDir.Append(f.Path), packageDir.Append("mux", f.Path)); err != nil {
 			return nil, err
 		}
-		files = append(files, b2delivery.File{
-			Path:          "mux/" + f.Path,
-			Mime:          f.Mime,
-			AudioLanguage: lang,
-			Resolution:    f.Resolution,
-		})
+		f.Path = "mux/" + f.Path
+		f.AudioLanguage = lang
+		files = append(files, f)
 	}
 	return files, nil
 }

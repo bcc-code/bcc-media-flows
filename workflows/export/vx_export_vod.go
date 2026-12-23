@@ -413,7 +413,7 @@ func (v *vxExportVodService) handleFileWorkflowFuture(ctx workflow.Context, lang
 		v.errs = append(v.errs, err)
 		return
 	}
-	code := languages.LanguagesByISO[lang].ISO6392TwoLetter
+	code := languages.LanguagesByISO[lang].PlatformCode()
 	if code == "" {
 		code = lang
 	}

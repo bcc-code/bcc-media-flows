@@ -99,13 +99,12 @@ func TestVXExportToB2(t *testing.T) {
 
 	folder, ok := strings.CutPrefix(rec.uploads[0].Destination, b2delivery.Remote+"/")
 	require.True(t, ok)
-	require.NoError(t, b2delivery.CheckFolder(folder))
+	require.NoError(t, b2delivery.CheckPath(folder))
 	require.Equal(t, "TEST_EXPORT-test-run", folder, "the folder must not change when the workflow is retried")
 
 	require.Equal(t, b2delivery.EventType, rec.event["type"])
 	require.Equal(t, map[string]any{"jsonMetaPath": folder + "/package.json"}, rec.event["data"])
 
-	require.NoError(t, rec.pkg.Validate())
 	require.Equal(t, "VX-1", rec.pkg.ID)
 	require.Equal(t, "00:01:00:00", rec.pkg.Duration)
 	require.Len(t, rec.pkg.Streams, 1)

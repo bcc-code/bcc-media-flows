@@ -18,6 +18,15 @@ type Language struct {
 	MBPreviewTag       string
 }
 
+// PlatformCode is the language's code on the platform: the two-letter one, or the
+// three-letter one for a language that has none.
+func (l Language) PlatformCode() string {
+	if l.ISO6392TwoLetter != "" {
+		return l.ISO6392TwoLetter
+	}
+	return l.ISO6391
+}
+
 type LanguageList []Language
 
 var (
