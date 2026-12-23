@@ -19,110 +19,130 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
-// publishToB2 packages the renditions to CMAF HLS, uploads the package to the
-// platform's B2 bucket with the package JSON last, and sends asset.b2.delivered
-// (bcc-media-platform docs/b2-delivery.md).
+// publishToB2 packages the renditions to CMAF HLS and delivers the package to the
+// platform's B2 bucket (bcc-media-platform docs/b2-delivery.md).
 func (v *vxExportVodService) publishToB2(
 	ctx workflow.Context,
 	chapterDataWF workflow.Future,
 	outputDir paths.Path,
 	primaryMediaType string,
 ) (*VXExportResult, error) {
-	logger := workflow.GetLogger(ctx)
 	packageDir := outputDir.Append("package")
+	pkg, err := v.buildB2Package(ctx, chapterDataWF, outputDir, packageDir)
+	if err != nil {
+		return nil, err
+	}
+	pkg.PrimaryMediaType = primaryMediaType
+
+	// Not in packageDir, because it is uploaded after it.
 	metaDir := outputDir.Append("package-meta")
-	for _, dir := range []paths.Path{packageDir, packageDir.Append("mux"), metaDir} {
+	if err := wfutils.CreateFolder(ctx, metaDir); err != nil {
+		return nil, err
+	}
+	if err := wfutils.WriteJson(ctx, metaDir.Append(b2delivery.FileName), pkg); err != nil {
+		return nil, err
+	}
+
+	flow := "b2 (not uploaded)"
+	if v.params.Upload {
+		flow = "b2"
+		// The export's run ID stays the same when this workflow is retried: a new folder
+		// would be a second asset on the platform.
+		folder := b2delivery.FolderName(v.params.ExportData.SafeTitle, v.params.RunID)
+		if err := deliverB2Package(ctx, packageDir, metaDir, folder); err != nil {
+			return nil, err
+		}
+	}
+	notifyExportDone(ctx, telegram.ChatVOD, v.params, flow, '🟩')
+
+	return &VXExportResult{
+		ID:           pkg.ID,
+		Title:        pkg.Title,
+		Duration:     pkg.Duration,
+		ChaptersFile: pkg.ChaptersFile,
+	}, nil
+}
+
+// buildB2Package puts the stream, the download files, the subtitles and the chapters in
+// packageDir and describes them.
+func (v *vxExportVodService) buildB2Package(ctx workflow.Context, chapterDataWF workflow.Future, outputDir, packageDir paths.Path) (*b2delivery.Package, error) {
+	for _, dir := range []paths.Path{packageDir, packageDir.Append("mux")} {
 		if err := wfutils.CreateFolder(ctx, dir); err != nil {
 			return nil, err
 		}
 	}
 
-	input, err := v.packageHLSInput(ctx, outputDir, packageDir)
+	hls, err := v.packageHLS(ctx, outputDir, packageDir)
 	if err != nil {
 		return nil, err
 	}
-	hlsResult, err := wfutils.Execute(ctx, activities.Video.PackageHLS, input).Result(ctx)
-	if err != nil {
-		// An activity's non-retryable error does not stop the retries of this workflow.
-		if appErr := (*temporal.ApplicationError)(nil); errors.As(err, &appErr) && appErr.NonRetryable() {
-			return nil, invalidB2Export(err)
-		}
-		return nil, err
-	}
-
-	pkg := b2delivery.Package{
-		ID:               v.params.ParentParams.VXID,
-		Title:            v.params.ExportData.SafeTitle,
-		Duration:         formatSecondsToTimestamp(v.params.MergeResult.Duration),
-		PrimaryMediaType: primaryMediaType,
-		Streams: []b2delivery.Stream{{
-			Path:              hlsResult.Master,
-			Type:              "hls_cmaf",
-			Configuration:     "cmaf",
-			AudioLanguages:    hlsResult.AudioLanguages,
-			SubtitleLanguages: hlsResult.SubtitleLanguages,
-		}},
-		Subtitles: hlsResult.SubtitleFiles,
-	}
-
 	files, err := v.copyFilesToPackage(ctx, outputDir, packageDir)
 	if err != nil {
 		return nil, err
 	}
-	pkg.Files = files
-
-	if chapterDataWF != nil {
-		chapters, err := wfutils.FutureResult[[]asset.TimedMetadata](ctx, chapterDataWF)
-		if err != nil {
-			return nil, err
-		}
-		// The platform rejects a chapters file without chapters.
-		if len(chapters) > 0 {
-			if err := wfutils.WriteJson(ctx, packageDir.Append("chapters.json"), chapters); err != nil {
-				return nil, err
-			}
-			pkg.ChaptersFile = "chapters.json"
-		}
-	}
-
-	// The export's run ID, which stays the same when this workflow is retried: a new
-	// folder would be a second asset on the platform.
-	folder := b2delivery.FolderName(v.params.ExportData.SafeTitle, v.params.RunID)
-
-	if err := wfutils.WriteJson(ctx, metaDir.Append(b2delivery.FileName), pkg); err != nil {
+	chaptersFile, err := writeB2Chapters(ctx, chapterDataWF, packageDir)
+	if err != nil {
 		return nil, err
 	}
 
-	result := &VXExportResult{
+	return &b2delivery.Package{
 		ID:           v.params.ParentParams.VXID,
-		Title:        pkg.Title,
-		Duration:     pkg.Duration,
-		ChaptersFile: pkg.ChaptersFile,
-	}
+		Title:        v.params.ExportData.SafeTitle,
+		Duration:     formatSecondsToTimestamp(v.params.MergeResult.Duration),
+		ChaptersFile: chaptersFile,
+		Streams: []b2delivery.Stream{{
+			Path:              hls.Master,
+			Type:              "hls_cmaf",
+			Configuration:     "cmaf",
+			AudioLanguages:    hls.AudioLanguages,
+			SubtitleLanguages: hls.SubtitleLanguages,
+		}},
+		Files:     files,
+		Subtitles: hls.SubtitleFiles,
+	}, nil
+}
 
-	if !v.params.Upload {
-		notifyExportDone(ctx, telegram.ChatVOD, v.params, "b2 (not uploaded)", '🟩')
-		return result, nil
+func (v *vxExportVodService) packageHLS(ctx workflow.Context, outputDir, packageDir paths.Path) (*activities.PackageHLSResult, error) {
+	input, err := v.packageHLSInput(ctx, outputDir, packageDir)
+	if err != nil {
+		return nil, err
 	}
+	result, err := wfutils.Execute(ctx, activities.Video.PackageHLS, input).Result(ctx)
+	if appErr := (*temporal.ApplicationError)(nil); errors.As(err, &appErr) && appErr.NonRetryable() {
+		// An activity's non-retryable error does not stop the retries of this workflow.
+		return nil, invalidB2Export(err)
+	}
+	return result, err
+}
 
-	// The platform checks that every file exists when the event arrives, so all
-	// media goes up first and the package JSON last.
+// writeB2Chapters returns the chapters file's name, which is empty when there are no
+// chapters: the platform rejects a chapters file without any.
+func writeB2Chapters(ctx workflow.Context, chapterDataWF workflow.Future, packageDir paths.Path) (string, error) {
+	if chapterDataWF == nil {
+		return "", nil
+	}
+	chapters, err := wfutils.FutureResult[[]asset.TimedMetadata](ctx, chapterDataWF)
+	if err != nil || len(chapters) == 0 {
+		return "", err
+	}
+	const name = "chapters.json"
+	return name, wfutils.WriteJson(ctx, packageDir.Append(name), chapters)
+}
+
+// deliverB2Package uploads the package and tells the platform. The platform checks that
+// every file exists when the event arrives, so all media goes up first and the package
+// JSON last.
+func deliverB2Package(ctx workflow.Context, packageDir, metaDir paths.Path, folder string) error {
 	destination := b2delivery.Remote + "/" + folder
 	if err := wfutils.RcloneCopyDir(ctx, packageDir.Rclone(), destination, rclone.PriorityNormal); err != nil {
-		return nil, fmt.Errorf("upload B2 package %s: %w", folder, err)
+		return fmt.Errorf("upload B2 package %s: %w", folder, err)
 	}
 	if err := wfutils.RcloneCopyDir(ctx, metaDir.Rclone(), destination, rclone.PriorityNormal); err != nil {
-		return nil, fmt.Errorf("upload B2 package JSON %s: %w", folder, err)
+		return fmt.Errorf("upload B2 package JSON %s: %w", folder, err)
 	}
-
-	jsonMetaPath := path.Join(folder, b2delivery.FileName)
-	if err := wfutils.PublishEvent(ctx, b2delivery.EventType, events.AssetDelivered{JSONMetaPath: jsonMetaPath}); err != nil {
-		return nil, err
-	}
-	logger.Info("Delivered B2 package", "folder", folder)
-
-	notifyExportDone(ctx, telegram.ChatVOD, v.params, "b2", '🟩')
-	return result, nil
+	return wfutils.PublishEvent(ctx, b2delivery.EventType, events.AssetDelivered{
+		JSONMetaPath: path.Join(folder, b2delivery.FileName),
+	})
 }
 
 // invalidB2Export marks an export that fails the same way however often it is retried.
@@ -200,12 +220,10 @@ func (v *vxExportVodService) checkB2Audio(ctx workflow.Context, audioFiles map[s
 }
 
 // packageHLSInput lists the stream renditions in quality order with their audio
-// languages, and the subtitles that go into the package.
+// languages, and the subtitles.
 func (v *vxExportVodService) packageHLSInput(ctx workflow.Context, outputDir, packageDir paths.Path) (activities.PackageHLSInput, error) {
 	input := activities.PackageHLSInput{
-		OutputDir:     packageDir,
-		Subtitles:     map[string]paths.Path{},
-		SubtitleNames: map[string]string{},
+		OutputDir: packageDir,
 	}
 	for _, q := range v.qualitiesWithLanguages {
 		video, ok := v.smilVideos[q.Resolution]
@@ -224,9 +242,19 @@ func (v *vxExportVodService) packageHLSInput(ctx workflow.Context, outputDir, pa
 		input.Renditions = append(input.Renditions, r)
 	}
 
-	langs, err := wfutils.GetMapKeysSafely(ctx, v.params.MergeResult.SubtitleFiles)
+	var err error
+	input.Subtitles, input.SubtitleNames, err = b2Subtitles(ctx, v.params)
+	return input, err
+}
+
+// b2Subtitles returns the subtitles that go into the package and their display names, by
+// the platform's language code.
+func b2Subtitles(ctx workflow.Context, params VXExportChildWorkflowParams) (files map[string]paths.Path, names map[string]string, err error) {
+	files, names = map[string]paths.Path{}, map[string]string{}
+
+	langs, err := wfutils.GetMapKeysSafely(ctx, params.MergeResult.SubtitleFiles)
 	if err != nil {
-		return input, err
+		return nil, nil, err
 	}
 	for _, lang := range langs {
 		if lang == "und" {
@@ -235,24 +263,24 @@ func (v *vxExportVodService) packageHLSInput(ctx workflow.Context, outputDir, pa
 		}
 		code, err := b2delivery.PlatformLanguage(lang)
 		if err != nil {
-			return input, err
+			return nil, nil, err
 		}
-		input.Subtitles[code] = v.params.MergeResult.SubtitleFiles[lang]
-		input.SubtitleNames[code] = languages.LanguagesByISO[lang].LanguageNameSystem
+		files[code] = params.MergeResult.SubtitleFiles[lang]
+		names[code] = languages.LanguagesByISO[lang].LanguageNameSystem
 	}
 
 	// The platform does not know flows' code for AI subtitles, so they go in under the
 	// language that was transcribed, unless there are proper subtitles in it.
-	if ai, ok := v.params.MergeResult.SubtitleFiles["und"]; ok && v.params.ParentParams.SubsAllowAI {
-		code, err := b2delivery.PlatformLanguage(v.params.ExportData.TranscribedLanguage)
+	if ai, ok := params.MergeResult.SubtitleFiles["und"]; ok && params.ParentParams.SubsAllowAI {
+		code, err := b2delivery.PlatformLanguage(params.ExportData.TranscribedLanguage)
 		if err != nil {
-			workflow.GetLogger(ctx).Warn("Leaving out AI subtitles: unknown transcribed language", "language", v.params.ExportData.TranscribedLanguage)
-		} else if _, taken := input.Subtitles[code]; !taken {
-			input.Subtitles[code] = ai
-			input.SubtitleNames[code] = languages.LanguagesByISO["und"].LanguageNameSystem
+			workflow.GetLogger(ctx).Warn("Leaving out AI subtitles: unknown transcribed language", "language", params.ExportData.TranscribedLanguage)
+		} else if _, taken := files[code]; !taken {
+			files[code] = ai
+			names[code] = languages.LanguagesByISO["und"].LanguageNameSystem
 		}
 	}
-	return input, nil
+	return files, names, nil
 }
 
 // copyFilesToPackage copies the download files into the package's mux folder and lists
