@@ -14,6 +14,7 @@ import (
 	wfutils "github.com/bcc-code/bcc-media-flows/utils/workflows"
 	"github.com/orsinium-labs/enum"
 	"github.com/samber/lo"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 )
 
@@ -72,9 +73,9 @@ type VXExportChildWorkflowParams struct {
 }
 
 // announceExportStarted reports the warnings the export data came with, then that the
-// export started. An export with no clips is announced too rather than refused: the
-// destinations decide what to do about it.
-func announceExportStarted(ctx workflow.Context, chat telegram.Chat, params VXExportParams, data *vidispine.ExportData) {
+// export started. An export with no clips has nothing to export, so it is reported and
+// refused instead; another attempt would find the same.
+func announceExportStarted(ctx workflow.Context, chat telegram.Chat, params VXExportParams, data *vidispine.ExportData) error {
 	for _, warning := range data.Warnings {
 		wfutils.SendTelegramText(ctx, chat,
 			fmt.Sprintf("Warning during export of `%s`:\n%s", params.VXID, warning))
@@ -85,13 +86,15 @@ func announceExportStarted(ctx workflow.Context, chat telegram.Chat, params VXEx
 
 	if len(data.Clips) == 0 {
 		wfutils.SendTelegramText(ctx, chat,
-			fmt.Sprintf("No clips found for `%s`.\nTitle: `%s`\nDestinations: `%s`\n\nRunID: `%s`",
+			fmt.Sprintf("🟥 Export of `%s` failed: no clips found.\nTitle: `%s`\nDestinations: `%s`\n\nRunID: `%s`",
 				params.VXID, data.Title, destinations, runID))
+		return temporal.NewNonRetryableApplicationError(fmt.Sprintf("no clips found for %s", params.VXID), "no_clips", nil)
 	}
 
 	wfutils.SendTelegramText(ctx, chat,
 		fmt.Sprintf("🟦 Export of `%s` started.\nTitle: `%s`\nDestinations: `%s`\n\nRunID: `%s`",
 			params.VXID, data.Title, destinations, runID))
+	return nil
 }
 
 func createExportFolders(ctx workflow.Context) (tempDir, outputDir, subtitlesDir paths.Path, err error) {
@@ -146,7 +149,9 @@ func VXExport(ctx workflow.Context, params VXExportParams) ([]wfutils.ResultOrEr
 		return nil, err
 	}
 
-	announceExportStarted(ctx, telegramChat, params, data)
+	if err := announceExportStarted(ctx, telegramChat, params, data); err != nil {
+		return nil, err
+	}
 
 	logger.Info("Retrieved data from vidispine")
 
