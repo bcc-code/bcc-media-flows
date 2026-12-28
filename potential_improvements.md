@@ -135,8 +135,6 @@ Found while switching to the new transcriber service (`../transcriber`).
 
 ## VOD encode ladder (added 2026-12-11)
 
-- `VideoH264` (`services/transcode/video.go`) never reads `Bitrate` or `BufferSize`, so the bitrate table in `workflows/export/prepare_files.go` (10M down to 320k, 2M buffer) has no effect. Every rung is plain CRF 22 with no `-maxrate`/`-bufsize`, so peak bitrates are unbounded, which is bad for adaptive streaming. Either wire them in as a VBV cap or delete the table.
-- `VideoH264` asks for `-profile:v high422` with `-level:v 1.3` and outputs `yuv420p`. Level 1.3 is far too low for HD, and the profile doesn't match 4:2:0 output, so x264 either overrides both or writes wrong signalling. Use `high` and drop the level, or set it per resolution. Measured on WOSH S01E01: x264 really encodes with `ref=1` because of level 1.3, and the uncapped 1080p rung averages 13.4 Mbps (peaks 21 Mbps per 5.76 s segment), 6.6× the 720p rung.
 - Audio languages are spread across the rung MP4s (`mux_files.go`) only because of MediaPackage's 9-track limit. If MediaPackage goes away, every audio language can go in its own audio-only CMAF track instead.
 
 ## Rclone job waits (added 2026-12-14)

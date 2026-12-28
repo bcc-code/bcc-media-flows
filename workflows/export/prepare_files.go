@@ -33,22 +33,28 @@ func getVideosByQuality(videoFilePath, outputDir paths.Path, watermarkPath *path
 			WatermarkPath:   watermarkPath,
 			Resolution:      r,
 		}
+		// The encoder aims for constant quality; these only cap the peaks, over two seconds.
 		if r.Height > 2000 {
-			input.Bitrate = "10M"
-			input.BufferSize = "2M"
+			input.Bitrate = "20M"
+			input.BufferSize = "40M"
 		} else if r.Height > 1000 {
-			input.Bitrate = "6M"
-			input.BufferSize = "2M"
+			input.Bitrate = "8M"
+			input.BufferSize = "16M"
 		} else if r.Height > 700 {
 			input.Bitrate = "3M"
+			input.BufferSize = "6M"
 		} else if r.Height > 500 {
 			input.Bitrate = "1900k"
+			input.BufferSize = "3800k"
 		} else if r.Height > 300 {
 			input.Bitrate = "980k"
+			input.BufferSize = "1960k"
 		} else if r.Height > 200 {
 			input.Bitrate = "610k"
+			input.BufferSize = "1220k"
 		} else {
 			input.Bitrate = "320k"
+			input.BufferSize = "640k"
 		}
 		qualities[resolutionToString(r)] = input
 	}
