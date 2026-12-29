@@ -51,12 +51,7 @@ func TestLTCReport(t *testing.T) {
 		OffsetSamples:       12345,
 		AudioStart:          "13:50:38:11",
 		VideoStart:          "13:50:38:05",
-		VideoLTCTrack:       16,
-		EmbeddedTimecode:    "13:50:38:05",
-		EmbeddedDifference:  lo.ToPtr(19),
 		CurrentMethodOffset: lo.ToPtr(14700),
-		DriftSamples:        lo.ToPtr(5),
-		DriftSeconds:        5530,
 	}, nil)
 
 	require.Len(t, sent, 1)
@@ -64,11 +59,9 @@ func TestLTCReport(t *testing.T) {
 		"🟦 LTC offset for VX-1 (report only, nothing changed)",
 		"",
 		"Offset: +12345 samples (+257.2 ms)",
-		"Audio start: 13:50:38:11 (track 47)",
-		"Video start: 13:50:38:05 (LTC, audio track 16)",
-		"Embedded video timecode: 13:50:38:05, LTC differs by +0.4 ms",
+		"Audio start: 13:50:38:11 (LTC, track 47)",
+		"Video start: 13:50:38:05 (embedded timecode)",
 		"Current method: +14700 samples, LTC differs by -49.1 ms",
-		"Drift: +0.1 ms over 1h32m10s",
 	}, "\n"), sent[0])
 
 	env.AssertCalled(t, "MeasureLTCOffset", mock.Anything, mock.MatchedBy(func(in activities.MeasureLTCOffsetInput) bool {

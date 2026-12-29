@@ -26,8 +26,8 @@ func reaperFileName(file string) string {
 	return file[strings.LastIndex(file, `\`)+1:]
 }
 
-// startLTCReport measures the offset between the Reaper recording and the video from
-// the timecode recorded in both, and sends it to Telegram. It only reports: no audio
+// startLTCReport measures the offset between the Reaper recording and the video, from
+// the timecode Reaper recorded and the one embedded in the video, and sends it to Telegram. It only reports: no audio
 // is changed, and a failure is a warning. The returned future is ready when it is done.
 func startLTCReport(ctx workflow.Context, reaperFiles []string, videoFile paths.Path, videoVXID string) workflow.Future {
 	future, done := workflow.NewFuture(ctx)
@@ -106,28 +106,15 @@ func measureReaperLTC(ctx workflow.Context, reaperFiles []string, videoFile path
 func formatLTCReport(videoVXID string, r *activities.MeasureLTCOffsetResult) string {
 	ms := func(samples int) float64 { return float64(samples) / 48 }
 
-	videoSource := fmt.Sprintf("LTC, audio track %d", r.VideoLTCTrack)
-	if r.VideoLTCTrack == 0 {
-		videoSource = "embedded timecode, no LTC found"
-	}
-
 	lines := []string{
 		fmt.Sprintf("🟦 LTC offset for %s (report only, nothing changed)\n", videoVXID),
 		fmt.Sprintf("Offset: %+d samples (%+.1f ms)", r.OffsetSamples, ms(r.OffsetSamples)),
-		fmt.Sprintf("Audio start: %s (track %d)", r.AudioStart, reaperLTCTrack),
-		fmt.Sprintf("Video start: %s (%s)", r.VideoStart, videoSource),
-	}
-	if r.EmbeddedDifference != nil {
-		lines = append(lines, fmt.Sprintf("Embedded video timecode: %s, LTC differs by %+.1f ms",
-			r.EmbeddedTimecode, ms(*r.EmbeddedDifference)))
+		fmt.Sprintf("Audio start: %s (LTC, track %d)", r.AudioStart, reaperLTCTrack),
+		fmt.Sprintf("Video start: %s (embedded timecode)", r.VideoStart),
 	}
 	if r.CurrentMethodOffset != nil {
 		lines = append(lines, fmt.Sprintf("Current method: %+d samples, LTC differs by %+.1f ms",
 			*r.CurrentMethodOffset, ms(r.OffsetSamples-*r.CurrentMethodOffset)))
-	}
-	if r.DriftSamples != nil {
-		lines = append(lines, fmt.Sprintf("Drift: %+.1f ms over %s",
-			ms(*r.DriftSamples), time.Duration(r.DriftSeconds)*time.Second))
 	}
 	return strings.Join(lines, "\n")
 }

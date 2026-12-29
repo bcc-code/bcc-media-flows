@@ -74,33 +74,9 @@ func WriteWAV(outFile paths.Path, samples []int16, extraArgs ...string) paths.Pa
 	defer os.Remove(raw)
 
 	args := append([]string{"-f", "s16le", "-ar", "48000", "-ac", "1", "-i", raw}, extraArgs...)
-	runFFmpeg(append(args, "-y", outFile.Local())...)
-	return outFile
-}
-
-// GenerateLTCVideo writes an MXF with an embedded timecode and three mono audio
-// tracks: tone, ltc, tone. A nil ltc leaves only the tones.
-func GenerateLTCVideo(outFile paths.Path, timecode string, seconds string, ltc []int16) paths.Path {
-	args := []string{
-		"-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=" + seconds,
-		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=" + seconds,
-	}
-	maps := []string{"-map", "0:v", "-map", "1:a", "-map", "1:a"}
-	if ltc != nil {
-		wav := WriteWAV(outFile.Dir().Append(outFile.Base()+".ltc.wav"), ltc)
-		args = append(args, "-i", wav.Local())
-		maps = []string{"-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "1:a"}
-	} else if err := os.MkdirAll(outFile.Dir().Local(), 0755); err != nil {
-		panic(err)
-	}
-
-	args = append(args, maps...)
-	runFFmpeg(append(args, "-c:v", "mpeg2video", "-c:a", "pcm_s24le", "-timecode", timecode, "-y", outFile.Local())...)
-	return outFile
-}
-
-func runFFmpeg(args ...string) {
+	args = append(args, "-y", outFile.Local())
 	if output, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
 		panic(string(output))
 	}
+	return outFile
 }
