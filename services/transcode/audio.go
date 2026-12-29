@@ -311,6 +311,18 @@ func GenerateToneFile(frequency int, duration float64, sampleRate int, timecode 
 	return err
 }
 
+// keepPCMCodec returns the arguments that encode every PCM stream to the format it
+// already has. Without them ffmpeg writes 16 bits to a WAV.
+func keepPCMCodec(streams []ffmpeg.FFProbeStream) []string {
+	var args []string
+	for i, stream := range streams {
+		if strings.HasPrefix(stream.CodecName, "pcm_") {
+			args = append(args, fmt.Sprintf("-c:a:%d", i), stream.CodecName)
+		}
+	}
+	return args
+}
+
 // TrimFile writes the part of inFile between start and end, in seconds, to outFile.
 // An end of 0 means the end of the file.
 //
@@ -335,11 +347,7 @@ func TrimFile(inFile, outFile paths.Path, start, end float64, cb ffmpeg.Progress
 
 	// Copying PCM would drop whole packets of 4096 samples, 85 ms at 48 kHz. Decoding
 	// it and writing the same format back loses nothing.
-	for i, stream := range probe.AudioStreams() {
-		if strings.HasPrefix(stream.CodecName, "pcm_") {
-			params = append(params, fmt.Sprintf("-c:a:%d", i), stream.CodecName)
-		}
-	}
+	params = append(params, keepPCMCodec(probe.AudioStreams())...)
 
 	_, err = ffmpeg.Run(ffmpeg.Job{
 		Input:  inFile.Local(),

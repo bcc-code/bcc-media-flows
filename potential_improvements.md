@@ -154,5 +154,4 @@ Found while switching to the new transcriber service (`../transcriber`).
 
 ## Audio sync (added 2026-12-29)
 
-- `PrependSilence` (`services/transcode/prepend-silence.go`) writes 16-bit stereo whatever the input is, so 24-bit mono Reaper recordings lose bit depth and double their channels.
 - `GetRelatedAudioPaths` (`services/vidispine/export.go`) silently leaves out a language whose item has no original shape. `IngestSyncFix` now checks for that, but the dubbing export does not and would miss the language.
