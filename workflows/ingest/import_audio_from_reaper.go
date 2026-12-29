@@ -67,11 +67,11 @@ func RelateAudioToVideo(ctx workflow.Context, params RelateAudioToVideoParams) e
 		wfutils.UpsertVXID(ctx, assetResult.AssetID)
 
 		// Ingest to placeholder
-		err = wfutils.Execute(ctx, activities.Vidispine.AddFileToPlaceholder, vsactivity.AddFileToPlaceholderParams{
+		importJob, err := wfutils.Execute(ctx, activities.Vidispine.AddFileToPlaceholder, vsactivity.AddFileToPlaceholderParams{
 			FilePath: path,
 			AssetID:  assetResult.AssetID,
 			Growing:  false,
-		}).Wait(ctx)
+		}).Result(ctx)
 		if err != nil {
 			return err
 		}
@@ -116,6 +116,12 @@ func RelateAudioToVideo(ctx workflow.Context, params RelateAudioToVideoParams) e
 
 		if err != nil {
 			return err
+		}
+
+		// Until the job is done the item has no original shape, so nothing that looks
+		// for the audio of this video, such as IngestSyncFix, can find the file.
+		if err := wfutils.WaitForVidispineJob(ctx, importJob.JobID); err != nil {
+			return fmt.Errorf("importing %s to %s: %w", path.Base(), assetResult.AssetID, err)
 		}
 	}
 

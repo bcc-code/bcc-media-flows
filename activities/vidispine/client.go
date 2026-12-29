@@ -67,6 +67,10 @@ func (a Activities) WaitForJobCompletion(ctx context.Context, params WaitForJobC
 	}
 }
 
+// jobPollInterval is how long JobCompleteOrErr waits between looks at a job. Every
+// language of a live ingest waits for its own job at the same time.
+var jobPollInterval = 5 * time.Second
+
 func (a Activities) JobCompleteOrErr(ctx context.Context, params WaitForJobCompletionParams) (bool, error) {
 	logger := activity.GetLogger(ctx)
 	logger.Info("Starting WaitForJobCompletionActivity")
@@ -84,6 +88,12 @@ func (a Activities) JobCompleteOrErr(ctx context.Context, params WaitForJobCompl
 		}
 
 		activity.RecordHeartbeat(ctx, job)
+
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(jobPollInterval):
+		}
 	}
 }
 
