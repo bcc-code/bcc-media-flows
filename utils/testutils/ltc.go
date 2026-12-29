@@ -71,7 +71,7 @@ func WriteWAV(outFile paths.Path, samples []int16, extraArgs ...string) paths.Pa
 	if err := os.WriteFile(raw, data, 0644); err != nil {
 		panic(err)
 	}
-	defer os.Remove(raw)
+	defer func() { _ = os.Remove(raw) }()
 
 	args := append([]string{"-f", "s16le", "-ar", "48000", "-ac", "1", "-i", raw}, extraArgs...)
 	args = append(args, "-y", outFile.Local())

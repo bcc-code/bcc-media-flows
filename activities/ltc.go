@@ -104,7 +104,7 @@ func readLTCAudio(file paths.Path, cb ffmpeg.ProgressCallback) ([]int16, error) 
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(tempDir)
+	defer func() { _ = os.RemoveAll(tempDir) }()
 	raw := filepath.Join(tempDir, "ltc.raw")
 
 	_, err = ffmpeg.Do([]string{
