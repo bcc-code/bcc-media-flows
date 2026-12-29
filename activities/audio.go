@@ -71,6 +71,10 @@ func (aa AudioActivities) PrepareForTranscription(ctx context.Context, input com
 	}, err
 }
 
+// reaperToYouplaySamples is the number of samples in 50ms of audio at 48000Hz
+// This seems to be a "standard" offset between youplay and reaper
+const reaperToYouplaySamples = 2400
+
 type AdjustAudioToVideoStartInput struct {
 	VideoFile  paths.Path
 	AudioFile  paths.Path
@@ -82,9 +86,7 @@ func (aa AudioActivities) AdjustAudioToVideoStart(ctx context.Context, input Adj
 	activity.RecordHeartbeat(ctx, "AdjustAudioToVideoStart")
 	log.Info("Starting AdjustAudioToVideoStartActivity")
 
-	// 2400 is the number of samples in 50ms of audio at 48000Hz
-	// This seems to be a "standard" offset between youplay and reaper
-	samplesToAdd := 2400
+	samplesToAdd := reaperToYouplaySamples
 
 	videoSamples := 0
 
