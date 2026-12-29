@@ -137,6 +137,8 @@ func doIncremental(ctx workflow.Context, params IncrementalParams) error {
 
 	ctx = wfutils.WithChildSearchAttributes(ctx, videoVXID)
 
+	ltcReport := startLTCReport(ctx, reaperResult.Files, rawPath, videoVXID)
+
 	// Wait for all reaper files to be imported
 	var importAudioFuture []workflow.ChildWorkflowFuture
 	for _, filePath := range reaperFilesToImport(ctx, reaperResult.Files) {
@@ -190,6 +192,7 @@ func doIncremental(ctx workflow.Context, params IncrementalParams) error {
 	}
 
 	_ = fixDurationFuture.Get(ctx, nil)
+	_ = ltcReport.Get(ctx, nil)
 
 	return nil
 }
@@ -208,21 +211,24 @@ func truncateForTelegram(s string) string {
 
 // reaperFilesToImport turns the Reaper session's file list into the paths to
 // import, leaving out tracks that have no language. Those are reported in one
-// message rather than one per track.
+// message rather than one per track. The timecode track is left out silently: it is
+// handled by startLTCReport.
 func reaperFilesToImport(ctx workflow.Context, reaperFiles []string) []string {
 	var toImport []string
 	var skipped []string
 	for _, file := range reaperFiles {
-		fileSplit := strings.Split(file, "\\")
-		name := fileSplit[len(fileSplit)-1]
+		name := reaperFileName(file)
 
 		track, _, ok, err := reaperTrackLanguage(name)
+		if err == nil && track == reaperLTCTrack {
+			continue
+		}
 		if err == nil && !ok {
 			skipped = append(skipped, strconv.Itoa(track))
 			continue
 		}
 		// A name without a track number is passed on, so the import reports it.
-		toImport = append(toImport, "/mnt/filecatalyst/wavetemp/"+name)
+		toImport = append(toImport, reaperTransferFolder+name)
 	}
 
 	if len(skipped) > 0 {
