@@ -3,6 +3,8 @@ package ingestworkflows
 import (
 	"errors"
 	"fmt"
+	"strings"
+
 	"github.com/bcc-code/bcc-media-flows/services/vidispine/vsapi"
 
 	vsactivity "github.com/bcc-code/bcc-media-flows/activities/vidispine"
@@ -13,12 +15,19 @@ import (
 
 	"github.com/bcc-code/bcc-media-flows/activities"
 	wfutils "github.com/bcc-code/bcc-media-flows/utils/workflows"
+	"github.com/samber/lo"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 )
 
 // maxAutoAdjustmentMs is the largest automatically calculated shift that is applied.
 // A manual adjustment is applied as given.
 const maxAutoAdjustmentMs = 1000
+
+var (
+	errSyncFixLanguagesWithoutAdjustment = errors.New("languages can only be selected with a manual adjustment")
+	errSyncFixMissingAudio               = errors.New("no audio file for")
+)
 
 func absInt(v int) int {
 	if v < 0 {
@@ -30,6 +39,10 @@ func absInt(v int) int {
 type IngestSyncFixParams struct {
 	VXID       string
 	Adjustment int
+
+	// Languages limits a manual adjustment to these languages, keyed as in
+	// GetRelatedAudioFiles. Empty means all of them.
+	Languages []string
 }
 
 func IngestSyncFix(ctx workflow.Context, params IngestSyncFixParams) error {
@@ -38,13 +51,9 @@ func IngestSyncFix(ctx workflow.Context, params IngestSyncFixParams) error {
 
 	ctx = workflow.WithActivityOptions(ctx, wfutils.GetDefaultActivityOptions())
 
-	audioPaths, err := wfutils.Execute(ctx, activities.Vidispine.GetRelatedAudioFiles, params.VXID).Result(ctx)
+	audioPaths, languages, err := syncFixAudio(ctx, params)
 	if err != nil {
-		return err
-	}
-
-	languages, err := wfutils.GetMapKeysSafely(ctx, audioPaths)
-	if err != nil {
+		wfutils.SendTelegramText(ctx, telegram.ChatVOD, fmt.Sprintf("🟥 `%s`\n\nAudio sync not adjusted, nothing was changed:\n```\n%s\n```", params.VXID, err.Error()))
 		return err
 	}
 
@@ -148,6 +157,49 @@ func IngestSyncFix(ctx workflow.Context, params IngestSyncFixParams) error {
 	wfutils.SendTelegramText(ctx, telegram.ChatVOD, fmt.Sprintf("🟩 `%s`\n\nAdjustments applied to audio files.", params.VXID))
 
 	return nil
+}
+
+// syncFixAudio returns the audio files of the video and the languages to adjust.
+//
+// All languages were recorded together, so shifting only those that happen to be
+// available would put them out of step with the rest. It is an error when a language
+// that is linked to the video has no file.
+func syncFixAudio(ctx workflow.Context, params IngestSyncFixParams) (map[string]paths.Path, []string, error) {
+	if len(params.Languages) > 0 && params.Adjustment == 0 {
+		return nil, nil, temporal.NewNonRetryableApplicationError(
+			errSyncFixLanguagesWithoutAdjustment.Error(), "InvalidParams", errSyncFixLanguagesWithoutAdjustment)
+	}
+
+	audioItems, err := wfutils.Execute(ctx, activities.Vidispine.GetRelatedAudioVXIDs, params.VXID).Result(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	audioPaths, err := wfutils.Execute(ctx, activities.Vidispine.GetRelatedAudioFiles, params.VXID).Result(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	selected := params.Languages
+	if len(selected) == 0 {
+		selected, err = wfutils.GetMapKeysSafely(ctx, audioItems)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	var missing []string
+	for _, lang := range selected {
+		if _, ok := audioPaths[lang]; !ok {
+			missing = append(missing, lang)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, nil, fmt.Errorf("%w: %s", errSyncFixMissingAudio, strings.Join(missing, ", "))
+	}
+
+	// A language given twice would be shifted twice.
+	return audioPaths, lo.Uniq(selected), nil
 }
 
 // calculateAudioAdjustment measures how far the reaper audio drifts from the audio in

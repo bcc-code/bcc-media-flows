@@ -26,10 +26,16 @@ func syncFixAudioPaths() map[string]paths.Path {
 	}
 }
 
+func mockSyncFixItems(env *testsuite.TestWorkflowEnvironment) {
+	env.OnActivity(activities.Vidispine.GetRelatedAudioVXIDs, mock.Anything, mock.Anything).Return(
+		map[string]string{"nor": "VX-2", "eng": "VX-3"}, nil).Maybe()
+}
+
 // mockCommon covers everything up to the copy loop. Adjustment is non-zero in
 // every test so the workflow skips the automatic-adjustment branch, which is a
 // separate concern from the drain.
 func (s *SyncFixTestSuite) mockCommon(env *testsuite.TestWorkflowEnvironment) {
+	mockSyncFixItems(env)
 	env.OnActivity(activities.Vidispine.GetRelatedAudioFiles, mock.Anything, mock.Anything).Return(
 		syncFixAudioPaths(), nil).Maybe()
 
@@ -94,6 +100,7 @@ func (s *SyncFixTestSuite) Test_CopyNotConfirmed_ReportsErrorInsteadOfHanging() 
 // A failure in the adjustment itself was also collected and then dropped.
 func (s *SyncFixTestSuite) Test_AdjustmentFails_ReportsError() {
 	env := s.NewTestWorkflowEnvironment()
+	mockSyncFixItems(env)
 
 	env.OnActivity(activities.Vidispine.GetRelatedAudioFiles, mock.Anything, mock.Anything).Return(
 		syncFixAudioPaths(), nil).Maybe()
@@ -205,6 +212,56 @@ func (s *SyncFixTestSuite) Test_ManualAdjustmentAboveLimit_IsApplied() {
 	s.True(env.IsWorkflowCompleted())
 	s.NoError(env.GetWorkflowError())
 	env.AssertNumberOfCalls(s.T(), "PrependSilence", 2)
+}
+
+// A linked language whose import has not finished has no file yet. Adjusting the others
+// would leave it out of step with them, so nothing may be touched.
+func (s *SyncFixTestSuite) Test_LanguageWithoutFile_ChangesNothing() {
+	env := s.NewTestWorkflowEnvironment()
+	env.OnActivity(activities.Vidispine.GetRelatedAudioVXIDs, mock.Anything, mock.Anything).Return(
+		map[string]string{"nor": "VX-2", "eng": "VX-3", "slv": "VX-4", "ron": "VX-5"}, nil)
+	var sent []string
+	env.OnActivity(activities.Util.SendTelegramMessage, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		sent = append(sent, args.Get(1).(*telegram.Message).Markdown)
+	}).Return(&telegram.Message{}, nil)
+	s.mockCommon(env)
+
+	err := s.execute(env)
+	s.ErrorContains(err, "no audio file for: ron, slv")
+	s.Require().Len(sent, 1)
+	s.Contains(sent[0], "nothing was changed")
+	s.Contains(sent[0], "ron, slv")
+	env.AssertNotCalled(s.T(), "RcloneCopyFile", mock.Anything, mock.Anything)
+	env.AssertNotCalled(s.T(), "PrependSilence", mock.Anything, mock.Anything)
+}
+
+func (s *SyncFixTestSuite) Test_Languages_LimitsWhatIsAdjusted() {
+	env := s.NewTestWorkflowEnvironment()
+	s.mockCommon(env)
+	env.OnActivity(activities.Util.RcloneCopyFile, mock.Anything, mock.Anything).Return(1, nil)
+	env.OnActivity(activities.Util.RcloneWaitForJob, mock.Anything, mock.Anything).Return(true, nil)
+
+	env.ExecuteWorkflow(IngestSyncFix, IngestSyncFixParams{VXID: "VX-1", Adjustment: -86, Languages: []string{"eng", "eng"}})
+	s.True(env.IsWorkflowCompleted())
+	s.NoError(env.GetWorkflowError())
+	env.AssertNumberOfCalls(s.T(), "TrimFile", 1)
+	env.AssertCalled(s.T(), "TrimFile", mock.Anything, mock.MatchedBy(func(in activities.TrimInput) bool {
+		return in.Output.Base() == "eng.wav"
+	}))
+}
+
+func (s *SyncFixTestSuite) Test_Languages_InvalidIsRefused() {
+	for _, params := range []IngestSyncFixParams{
+		{VXID: "VX-1", Adjustment: -86, Languages: []string{"eng", "xyz"}},
+		{VXID: "VX-1", Languages: []string{"eng"}},
+	} {
+		env := s.NewTestWorkflowEnvironment()
+		s.mockCommon(env)
+		env.ExecuteWorkflow(IngestSyncFix, params)
+		s.True(env.IsWorkflowCompleted())
+		s.Error(env.GetWorkflowError())
+		env.AssertNotCalled(s.T(), "RcloneCopyFile", mock.Anything, mock.Anything)
+	}
 }
 
 func TestSyncFixTestSuite(t *testing.T) {

@@ -151,3 +151,8 @@ Found while switching to the new transcriber service (`../transcriber`).
 - `GetTimedMetadataChapters` (`activities/platform/chapters.go`) replaces a chapter timestamp of 0 with `OriginalStart`, the clip's in-point in the source item. A chapter at the start of a subclip then gets a time past the end of the export. A B2 export stops with an error on it; VOD exports send it on.
 - `prepareAudioFiles` (`workflows/export/vx_export_vod.go`) only logs a failed AAC encode, and `assignLanguagesToResolutions` drops languages beyond 8 per rendition. In both cases a VOD export succeeds with languages missing. B2 exports check for both.
 - `GenerateShort` (`workflows/export/generate_short.go`) reads `exportData.Clips[0]` without checking that there are clips, which panics the workflow task like `VXExport` used to.
+
+## Audio sync (added 2026-12-29)
+
+- `PrependSilence` (`services/transcode/prepend-silence.go`) writes 16-bit stereo whatever the input is, so 24-bit mono Reaper recordings lose bit depth and double their channels.
+- `GetRelatedAudioPaths` (`services/vidispine/export.go`) silently leaves out a language whose item has no original shape. `IngestSyncFix` now checks for that, but the dubbing export does not and would miss the language.
