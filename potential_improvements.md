@@ -154,6 +154,7 @@ Found while switching to the new transcriber service (`../transcriber`).
 
 ## BMM upload to S3 and B2 (added 2026-12-30)
 
+- `checkFileTransferQueue` (`services/rclone/queue.go`) discards the `GetRcloneStatus` error. When the rclone API is unreachable, no transfer slots are granted and nothing says why until the copies time out an hour later. Log the error.
 - `RcloneCopyDir` (`activities/rclone.go`) takes a `Priority` but never uses it: `rclone.CopyDir` has no priority and skips the transfer queue, so folder copies ignore `maxConcurrentTransfers`.
 - `moveTranscriptsToOutput` (`workflows/export/vx_export_bmm.go`) moves the merged transcripts. When `VXExportToBMM` fails after that, the parent's retry of it fails on the missing files and hides the first error. Copy them instead.
 - `normalizeAudioPerLanguage` (`workflows/export/vx_export_bmm.go`) logs `"Normalized audio for language", lang, result`, which makes the language the key. Use `"language", lang, "result", result`.

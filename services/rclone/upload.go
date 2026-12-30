@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-// baseUrl is where the rclone remote-control API lives. A var so the tests can point
-// the package at a stub.
-var baseUrl = "http://rclone.lan.bcc.media"
+// baseUrl is where the rclone remote-control API lives: under /api, because the server
+// root answers a POST with a 405. A var so the tests can point the package at a stub.
+var baseUrl = "http://rclone.lan.bcc.media/api"
 
 var (
 	errTimeout = errors.New("timeout waiting for transfer slot")

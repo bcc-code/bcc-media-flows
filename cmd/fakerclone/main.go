@@ -114,13 +114,14 @@ func operationsCopyFileHandler(c *gin.Context) {
 
 func main() {
 	router := gin.Default()
-	router.POST("/job/status", jobStatusHandler)
-	router.POST("/operations/list", operationsListHandler)
-	router.POST("/operations/stat", operationsStatHandler)
-	router.POST("/core/stats", operationCoreStatsHandler)
-	router.POST("/operations/copyfile", operationsCopyFileHandler)
-	router.POST("/operations/movefile", operationsCopyFileHandler)
-	router.POST("/sync/copy", operationsCopyFileHandler)
+	api := router.Group("/api")
+	api.POST("/job/status", jobStatusHandler)
+	api.POST("/operations/list", operationsListHandler)
+	api.POST("/operations/stat", operationsStatHandler)
+	api.POST("/core/stats", operationCoreStatsHandler)
+	api.POST("/operations/copyfile", operationsCopyFileHandler)
+	api.POST("/operations/movefile", operationsCopyFileHandler)
+	api.POST("/sync/copy", operationsCopyFileHandler)
 
 	err := bootstrap.Serve(router, "8084")
 	if err != nil {
