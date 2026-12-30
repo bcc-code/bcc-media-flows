@@ -22,6 +22,7 @@ import (
 	wfutils "github.com/bcc-code/bcc-media-flows/utils/workflows"
 	"github.com/bcc-code/bcc-media-platform/backend/asset"
 	"github.com/samber/lo"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 )
 
@@ -41,20 +42,26 @@ var brokenTranscription = map[string]struct{}{
 	"mal": {},
 }
 
+const (
+	bmmUploadAttempts   = 3
+	bmmUploadRetryDelay = time.Minute
+)
+
 type bmmConfig struct {
-	Bucket  string
+	// Buckets each get a full copy of the export. BMM imports from S3 and is moving to B2.
+	Buckets []string
 	BaseURL string
 }
 
 func getBMMDestinationConfig(dst AssetExportDestination) (bmmConfig, error) {
 	if dst == AssetExportDestinationBMM {
 		return bmmConfig{
-			Bucket:  "bmms3:/prod-bmm-mediabanken/",
+			Buckets: []string{"bmms3:/prod-bmm-mediabanken/", "bmm-b2:bmm-delivery-prod/"},
 			BaseURL: "https://bmm-api.brunstad.org",
 		}, nil
 	} else if dst == AssetExportDestinationBMMIntegration {
 		return bmmConfig{
-			Bucket:  "bmms3:/int-bmm-mediabanken/",
+			Buckets: []string{"bmms3:/int-bmm-mediabanken/", "bmm-b2:bmm-delivery-int/"},
 			BaseURL: "https://int-bmm-api.brunstad.org",
 		}, nil
 	}
@@ -121,9 +128,11 @@ func VXExportToBMM(ctx workflow.Context, params VXExportChildWorkflowParams) (*V
 	}
 
 	ingestFolder := params.ExportData.SafeTitle + "_" + workflow.GetInfo(ctx).OriginalRunID
-	err = wfutils.RcloneCopyDir(ctx, params.OutputDir.Rclone(), config.Bucket+ingestFolder, rclone.PriorityNormal)
-	if err != nil {
-		return nil, err
+	for _, bucket := range config.Buckets {
+		err = uploadToBMMBucket(ctx, params.OutputDir, bucket+ingestFolder)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	_, err = wfutils.Execute(ctx, activities.Util.TriggerBMMImport, activities.TriggerBMMImportInput{
@@ -143,6 +152,31 @@ func VXExportToBMM(ctx workflow.Context, params VXExportChildWorkflowParams) (*V
 		Title:    params.ExportData.Title,
 		Duration: formatSecondsToTimestamp(params.MergeResult.Duration),
 	}, nil
+}
+
+// uploadToBMMBucket retries the upload itself and then fails for good: a retry of the
+// whole export would encode everything again, and the transcripts are already moved.
+func uploadToBMMBucket(ctx workflow.Context, source paths.Path, destination string) error {
+	var err error
+	for attempt := 1; attempt <= bmmUploadAttempts; attempt++ {
+		if attempt > 1 {
+			if sleepErr := workflow.Sleep(ctx, bmmUploadRetryDelay); sleepErr != nil {
+				return sleepErr
+			}
+		}
+
+		err = wfutils.RcloneCopyDir(ctx, source.Rclone(), destination, rclone.PriorityNormal)
+		if err == nil {
+			return nil
+		}
+		if temporal.IsCanceledError(err) {
+			return err
+		}
+		workflow.GetLogger(ctx).Error("BMM upload failed", "destination", destination, "attempt", attempt, "error", err)
+	}
+
+	return temporal.NewNonRetryableApplicationError(
+		fmt.Sprintf("upload to %s failed: %s", destination, err), "bmm_upload_failed", err)
 }
 
 // normalizeAudioPerLanguage schedules every language before waiting on any of them, so

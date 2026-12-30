@@ -77,7 +77,7 @@ func (s *BMMSequenceTestSuite) Test_ActivityOrder() {
 	require.NoError(s.T(), env.GetWorkflowError())
 
 	encodes := len(aacBitrates) + len(mp3Bitrates)
-	require.Len(s.T(), calls, 2+encodes+5)
+	require.Len(s.T(), calls, 2+encodes+6)
 
 	// The encodes are scheduled together and run in whatever order the worker gets
 	// to them, so only their phase and their number are fixed.
@@ -89,7 +89,7 @@ func (s *BMMSequenceTestSuite) Test_ActivityOrder() {
 	assert.Equal(s.T(), len(mp3Bitrates), lo.Count(batch, "Mp3"))
 
 	assert.Equal(s.T(), []string{
-		"MoveTranscript", "Chapters", "WriteJSON", "CopyDir", "TriggerImport",
+		"MoveTranscript", "Chapters", "WriteJSON", "CopyDir", "CopyDir", "TriggerImport",
 	}, calls[2+encodes:], "everything after the encodes is strictly sequential")
 }
 

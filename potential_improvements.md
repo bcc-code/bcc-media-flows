@@ -151,3 +151,9 @@ Found while switching to the new transcriber service (`../transcriber`).
 - `GetTimedMetadataChapters` (`activities/platform/chapters.go`) replaces a chapter timestamp of 0 with `OriginalStart`, the clip's in-point in the source item. A chapter at the start of a subclip then gets a time past the end of the export. A B2 export stops with an error on it; VOD exports send it on.
 - `prepareAudioFiles` (`workflows/export/vx_export_vod.go`) only logs a failed AAC encode, and `assignLanguagesToResolutions` drops languages beyond 8 per rendition. In both cases a VOD export succeeds with languages missing. B2 exports check for both.
 - `GenerateShort` (`workflows/export/generate_short.go`) reads `exportData.Clips[0]` without checking that there are clips, which panics the workflow task like `VXExport` used to.
+
+## BMM upload to S3 and B2 (added 2026-12-30)
+
+- `RcloneCopyDir` (`activities/rclone.go`) takes a `Priority` but never uses it: `rclone.CopyDir` has no priority and skips the transfer queue, so folder copies ignore `maxConcurrentTransfers`.
+- `moveTranscriptsToOutput` (`workflows/export/vx_export_bmm.go`) moves the merged transcripts. When `VXExportToBMM` fails after that, the parent's retry of it fails on the missing files and hides the first error. Copy them instead.
+- `normalizeAudioPerLanguage` (`workflows/export/vx_export_bmm.go`) logs `"Normalized audio for language", lang, result`, which makes the language the key. Use `"language", lang, "result", result`.
